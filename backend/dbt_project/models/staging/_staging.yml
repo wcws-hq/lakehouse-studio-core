@@ -1,0 +1,45 @@
+version: 2
+
+models:
+  - name: stg_customers
+    description: Customers renamed and typed from the raw storefront export.
+    columns:
+      - name: customer_id
+        description: Primary key.
+        tests: [unique, not_null]
+      - name: customer_name
+        description: Full name as entered at sign up.
+      - name: region
+        description: Sales region the customer belongs to.
+        tests:
+          - accepted_values:
+              arguments:
+                values: [north, south, east, west]
+      - name: signed_up_at
+        description: When the account was created.
+
+  - name: stg_orders
+    description: >
+      Orders with amounts rounded to cents. Rows below the `min_order_amount`
+      project variable are dropped, so `--vars '{min_order_amount: 20}'` hides small orders.
+    columns:
+      - name: order_id
+        description: Primary key.
+        tests: [unique, not_null]
+      - name: customer_id
+        description: Customer who placed the order.
+        tests:
+          - relationships:
+              arguments:
+                to: ref('stg_customers')
+                field: customer_id
+      - name: status
+        description: Order lifecycle state.
+        tests:
+          - accepted_values:
+              arguments:
+                values: [completed, pending, cancelled]
+      - name: amount
+        description: Order total in dollars.
+      - name: ordered_at
+        description: Time the order was placed.

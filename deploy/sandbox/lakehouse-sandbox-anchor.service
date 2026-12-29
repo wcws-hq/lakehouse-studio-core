@@ -1,0 +1,23 @@
+# Keeps lakehouse-sandbox.slice alive so the nftables rules in lakehouse-sandbox.nft have a stable cgroup to match. nft turns the slice's cgroup path into the
+# cgroup's inode number when the rules are loaded, and systemd removes the cgroup of a slice that has no units; a slice that came back later would be a new
+# cgroup and the rules would silently match nothing. This unit does nothing else. install-sandbox.sh installs it only together with lakehouse-sandbox-nft.service.
+[Unit]
+Description=Lakehouse Studio sandbox slice anchor
+Documentation=file:///usr/local/lib/lakehouse-sandbox/lakehouse-sandbox.nft
+
+[Service]
+Type=simple
+Slice=lakehouse-sandbox.slice
+ExecStart=/usr/bin/sleep infinity
+DynamicUser=yes
+MemoryMax=8M
+TasksMax=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,8 @@
+title: Document intelligence
+summary: Turn documents into checked data. Define a schema, extract fields, decide what happens next with a policy, send doubtful cases to review, and measure quality before you ship.
+kind: course
+category: Data engineer
+level: Beginner
+color: pink
+icon: spark
+order: 60

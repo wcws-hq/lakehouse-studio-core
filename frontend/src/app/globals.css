@@ -1,0 +1,492 @@
+/*
+ * Copyright (c) 2026 Sohaib Khan. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+
+@import "tailwindcss";
+
+/*
+ * Lakehouse Studio design tokens.
+ *
+ * Three looks, chosen by html[data-theme]:
+ *   oled   true black app background, near-black raised surfaces, luminous hairlines (default)
+ *   dark   "Dark (soft)": charcoal surfaces for people who find pure black too stark
+ *   light  light surfaces with the same hue system
+ * "system" is a preference value, not a theme: the boot script in layout.tsx and components/admin/prefs.ts resolve it to oled or light.
+ * The preference is stored in localStorage "ls-theme" (oled | dark | light | system). Table density is stored in "ls-density"
+ * (comfortable | dense) and exposed as html[data-density].
+ * Use these variables everywhere (bg-[var(--panel)], text-[var(--muted)]); never hardcode hex colors in components.
+ *
+ * Surfaces (back to front)
+ *   --bg            page and content panel                           oled #000000
+ *   --shell         top bar, sidebar, gutter around the content panel
+ *   --sidebar       alias of --shell, kept for older code
+ *   --surface-1..4  neutral steps above --bg: 1 recessed wells, 2 cards and inputs, 3 popovers and card headers, 4 chips and hovers
+ *   --panel         cards, dialogs, dropdowns (surface 2)
+ *   --raised        card headers and subtle fills on top of --bg (surface 3)
+ *   --pop           translucent popover fill (used with backdrop blur)
+ *   --tag-bg        neutral badge and chip fill
+ * Lines
+ *   --divider / --border-soft   hairlines: row lines, section rules, card edges
+ *   --border                    generic outlines
+ *   --control-border            borders of inputs, buttons, selects (at least 3:1 on every surface, WCAG 1.4.11)
+ *   --line / --line-strong      luminous translucent edges for cards and popovers
+ * Text
+ *   --text  --muted  --faint    primary, secondary, tertiary (all at least 4.5:1 on every surface of the theme)
+ * Interaction
+ *   --hover  --nav-active  --selected  translucent fills, safe on any surface
+ *   --focus  --ring  --ring-err   focus outline and the soft glow around focused fields
+ * Hues (each has -bg for a soft tinted surface and -line for a tinted border)
+ *   --accent blue (primary)   --accent-2 violet   --accent-3 cyan   --accent-4 emerald   --accent-5 amber   --accent-6 rose
+ *   --accent-hover --accent-fg (text on --accent) --accent-text (text links in accent hue, AA) --link
+ *   --ok (emerald) --warn (amber) --err (rose) --info (blue) with -bg tints
+ * Gradients and glow
+ *   --grad-primary  buttons and selected states, white text (--on-grad) is AA on every stop
+ *   --grad-brand    brand mark and gradient text      --grad-sheen  top highlight on filled controls
+ *   --glow-soft     colored halo behind primary actions   --panel-glow  faint aurora at the top of the content panel
+ * Elevation and motion
+ *   --shadow-menu --shadow-card --overlay   --ease --dur   --row-h (table row height, follows density)
+ * Charts: --chart-1 .. --chart-10 live in components/charts/charts.css.
+ *
+ * Type: body 13px/1.5, small 12px, page title 22px/28px 600, section title 16px/24px 600, code 12px mono, tabular numerals in tables.
+ * Shapes: controls 32px high with a 6px radius (Tailwind `rounded`), cards 8px (`rounded-lg`), dialogs and popovers 10px (`rounded-xl`), chips full.
+ * Layout: top bar 48px, sidebar 216px, content panel radius 10px with a 4px gutter, page padding 16px.
+ */
+@theme {
+  --font-sans: Inter, ui-sans-serif, -apple-system, "system-ui", "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, "Liberation Mono", monospace;
+  --radius: 0.375rem;
+  --radius-md: 0.375rem;
+  --radius-lg: 0.5rem;
+  --radius-xl: 0.625rem;
+  --radius-2xl: 0.875rem;
+}
+
+/* ---------- theme independent ---------- */
+:root {
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --dur: 150ms;
+  --row-h: 38px;
+  --grad-primary: linear-gradient(135deg, #2a6bf2 0%, #4f5df0 52%, #7b4ff0 100%);
+  --grad-brand: linear-gradient(135deg, #22d3ee 0%, #4f9dff 48%, #a78bfa 100%);
+  --grad-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0) 60%);
+  --on-grad: #ffffff;
+  /* Marks drawn over page images (boxes, chips). A page image is white paper in every theme, so these stay dark enough (4.5:1 and up on white) whatever the theme. */
+  --paper-accent: #1d4ed8;
+  --paper-accent-2: #6d28d9;
+  --paper-accent-3: #0e7490;
+  --paper-ok: #047857;
+  --paper-warn: #a14a07;
+  --paper-err: #c81e4a;
+  --paper-faint: #5a657b;
+  --paper-fg: #ffffff;
+  --paper-ink: #0b1220;
+}
+html[data-density="dense"] { --row-h: 30px; }
+
+/* ---------- OLED (default) ---------- */
+:root,
+html[data-theme="oled"],
+[data-chart-surface="dark"] {
+  color-scheme: dark;
+  --bg: #000000;
+  --shell: #000000;
+  --sidebar: #000000;
+  --surface-1: #07080b;
+  --surface-2: #0c0e13;
+  --surface-3: #12151c;
+  --surface-4: #1a1e27;
+  --panel: #0b0d11;
+  --raised: #11141a;
+  --pop: rgba(15, 18, 25, 0.9);
+  --tag-bg: #171b23;
+  --divider: #1a1e26;
+  --border-soft: #1a1e26;
+  --border: #323946;
+  --control-border: #5d6676;
+  --line: rgba(255, 255, 255, 0.09);
+  --line-strong: rgba(255, 255, 255, 0.16);
+  --hover: rgba(148, 163, 255, 0.09);
+  --nav-active: rgba(79, 157, 255, 0.14);
+  --selected: rgba(79, 157, 255, 0.2);
+  --zebra: rgba(255, 255, 255, 0.025);
+  --text: #f5f7fb;
+  --muted: #a1abbb;
+  --faint: #7d8798;
+  --accent: #4f9dff;
+  --accent-hover: #7ab5ff;
+  --accent-fg: #02050d;
+  --accent-text: #8fc0ff;
+  --link: #6cb1ff;
+  --focus: #7ab5ff;
+  --ring: rgba(79, 157, 255, 0.34);
+  --ring-err: rgba(255, 107, 129, 0.32);
+  --accent-2: #a78bfa;
+  --accent-3: #22d3ee;
+  --accent-4: #34d399;
+  --accent-5: #fbbf24;
+  --accent-6: #fb7185;
+  --accent-bg: rgba(79, 157, 255, 0.14);
+  --accent-2-bg: rgba(167, 139, 250, 0.15);
+  --accent-3-bg: rgba(34, 211, 238, 0.13);
+  --accent-4-bg: rgba(52, 211, 153, 0.13);
+  --accent-5-bg: rgba(251, 191, 36, 0.13);
+  --accent-6-bg: rgba(251, 113, 133, 0.14);
+  --accent-line: rgba(79, 157, 255, 0.36);
+  --accent-2-line: rgba(167, 139, 250, 0.36);
+  --accent-3-line: rgba(34, 211, 238, 0.34);
+  --accent-4-line: rgba(52, 211, 153, 0.34);
+  --accent-5-line: rgba(251, 191, 36, 0.34);
+  --accent-6-line: rgba(251, 113, 133, 0.36);
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --err: #ff6b81;
+  --info: #4f9dff;
+  --ok-bg: rgba(52, 211, 153, 0.14);
+  --warn-bg: rgba(251, 191, 36, 0.14);
+  --err-bg: rgba(255, 107, 129, 0.15);
+  --info-bg: rgba(79, 157, 255, 0.15);
+  --glow-soft: 0 0 28px -6px rgba(79, 140, 255, 0.55);
+  --panel-glow: radial-gradient(900px 300px at 50% -150px, rgba(79, 157, 255, 0.1), transparent 70%), radial-gradient(520px 220px at 92% -110px, rgba(167, 139, 250, 0.08), transparent 70%);
+  --tooltip-bg: #1d222c;
+  --tooltip-fg: #f5f7fb;
+  --shadow-menu: 0 18px 48px -10px rgba(0, 0, 0, 0.9), 0 0 0 1px rgba(255, 255, 255, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 12px 32px -20px rgba(0, 0, 0, 0.9);
+  --overlay: rgba(0, 0, 0, 0.68);
+  --scroll-thumb: #2d3440;
+}
+
+/* ---------- Dark (soft) ---------- */
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0e1116;
+  --shell: #090b0f;
+  --sidebar: #090b0f;
+  --surface-1: #12161d;
+  --surface-2: #161b23;
+  --surface-3: #1c222c;
+  --surface-4: #252c38;
+  --panel: #151a22;
+  --raised: #1b212b;
+  --pop: rgba(26, 31, 41, 0.92);
+  --tag-bg: #222936;
+  --divider: #222833;
+  --border-soft: #222833;
+  --border: #364050;
+  --control-border: #667084;
+  --line: rgba(255, 255, 255, 0.09);
+  --line-strong: rgba(255, 255, 255, 0.17);
+  --hover: rgba(148, 170, 255, 0.09);
+  --nav-active: rgba(94, 165, 255, 0.15);
+  --selected: rgba(94, 165, 255, 0.2);
+  --zebra: rgba(255, 255, 255, 0.025);
+  --text: #e9edf5;
+  --muted: #a3aec0;
+  --faint: #8d98ab;
+  --accent: #5ea5ff;
+  --accent-hover: #86bbff;
+  --accent-fg: #04070e;
+  --accent-text: #98c6ff;
+  --link: #78b6ff;
+  --focus: #86bbff;
+  --ring: rgba(94, 165, 255, 0.34);
+  --ring-err: rgba(255, 112, 134, 0.32);
+  --accent-2: #b09cfb;
+  --accent-3: #3bd8ef;
+  --accent-4: #4ade9c;
+  --accent-5: #f7c744;
+  --accent-6: #fb8294;
+  --accent-bg: rgba(94, 165, 255, 0.15);
+  --accent-2-bg: rgba(176, 156, 251, 0.16);
+  --accent-3-bg: rgba(59, 216, 239, 0.14);
+  --accent-4-bg: rgba(74, 222, 156, 0.14);
+  --accent-5-bg: rgba(247, 199, 68, 0.14);
+  --accent-6-bg: rgba(251, 130, 148, 0.15);
+  --accent-line: rgba(94, 165, 255, 0.38);
+  --accent-2-line: rgba(176, 156, 251, 0.38);
+  --accent-3-line: rgba(59, 216, 239, 0.36);
+  --accent-4-line: rgba(74, 222, 156, 0.36);
+  --accent-5-line: rgba(247, 199, 68, 0.36);
+  --accent-6-line: rgba(251, 130, 148, 0.38);
+  --ok: #4ade9c;
+  --warn: #f7c744;
+  --err: #ff7086;
+  --info: #5ea5ff;
+  --ok-bg: rgba(74, 222, 156, 0.15);
+  --warn-bg: rgba(247, 199, 68, 0.15);
+  --err-bg: rgba(255, 112, 134, 0.16);
+  --info-bg: rgba(94, 165, 255, 0.16);
+  --glow-soft: 0 0 26px -6px rgba(94, 150, 255, 0.5);
+  --panel-glow: radial-gradient(900px 300px at 50% -150px, rgba(94, 165, 255, 0.09), transparent 70%), radial-gradient(520px 220px at 92% -110px, rgba(176, 156, 251, 0.07), transparent 70%);
+  --tooltip-bg: #2a3240;
+  --tooltip-fg: #f2f5fa;
+  --shadow-menu: 0 16px 44px -10px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 12px 28px -20px rgba(0, 0, 0, 0.8);
+  --overlay: rgba(4, 6, 10, 0.64);
+  --scroll-thumb: #333b49;
+}
+
+/* ---------- Light ---------- */
+html[data-theme="light"],
+[data-chart-surface="light"] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --shell: #f2f4fa;
+  --sidebar: #f2f4fa;
+  --surface-1: #f8f9fc;
+  --surface-2: #ffffff;
+  --surface-3: #f3f5fa;
+  --surface-4: #edf0f7;
+  --panel: #ffffff;
+  --raised: #f6f8fc;
+  --pop: rgba(255, 255, 255, 0.94);
+  --tag-bg: #e9edf5;
+  --divider: #e3e7f0;
+  --border-soft: #e3e7f0;
+  --border: #cbd2df;
+  --control-border: #7f899d;
+  --line: rgba(15, 23, 42, 0.1);
+  --line-strong: rgba(15, 23, 42, 0.18);
+  --hover: rgba(37, 99, 235, 0.07);
+  --nav-active: rgba(37, 99, 235, 0.1);
+  --selected: rgba(37, 99, 235, 0.14);
+  --zebra: rgba(15, 23, 42, 0.025);
+  --text: #0b1220;
+  --muted: #4f5b70;
+  --faint: #5a657b;
+  --accent: #2563eb;
+  --accent-hover: #1d4fd0;
+  --accent-fg: #ffffff;
+  --accent-text: #1d4ed8;
+  --link: #1d4ed8;
+  --focus: #2563eb;
+  --ring: rgba(37, 99, 235, 0.28);
+  --ring-err: rgba(200, 30, 74, 0.26);
+  --accent-2: #7c3aed;
+  --accent-3: #0c6a84;
+  --accent-4: #046a4d;
+  --accent-5: #a14a07;
+  --accent-6: #be123c;
+  --accent-bg: rgba(37, 99, 235, 0.1);
+  --accent-2-bg: rgba(124, 58, 237, 0.1);
+  --accent-3-bg: rgba(14, 116, 144, 0.1);
+  --accent-4-bg: rgba(4, 120, 87, 0.1);
+  --accent-5-bg: rgba(180, 83, 9, 0.1);
+  --accent-6-bg: rgba(190, 18, 60, 0.09);
+  --accent-line: rgba(37, 99, 235, 0.32);
+  --accent-2-line: rgba(124, 58, 237, 0.32);
+  --accent-3-line: rgba(14, 116, 144, 0.32);
+  --accent-4-line: rgba(4, 120, 87, 0.32);
+  --accent-5-line: rgba(180, 83, 9, 0.32);
+  --accent-6-line: rgba(190, 18, 60, 0.32);
+  --ok: #046a4d;
+  --warn: #a14a07;
+  --err: #c81e4a;
+  --info: #1d4ed8;
+  --ok-bg: rgba(4, 120, 87, 0.11);
+  --warn-bg: rgba(180, 83, 9, 0.11);
+  --err-bg: rgba(200, 30, 74, 0.1);
+  --info-bg: rgba(37, 99, 235, 0.1);
+  --glow-soft: 0 6px 22px -8px rgba(37, 99, 235, 0.55);
+  --panel-glow: radial-gradient(900px 300px at 50% -170px, rgba(37, 99, 235, 0.07), transparent 70%), radial-gradient(520px 220px at 92% -120px, rgba(124, 58, 237, 0.05), transparent 70%);
+  --tooltip-bg: #0f172a;
+  --tooltip-fg: #f8fafc;
+  --shadow-menu: 0 14px 40px -10px rgba(15, 23, 42, 0.28), 0 0 0 1px rgba(15, 23, 42, 0.08);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.06), 0 8px 24px -16px rgba(15, 23, 42, 0.2);
+  --overlay: rgba(15, 23, 42, 0.4);
+  --scroll-thumb: #c3cad8;
+}
+
+html, body { height: 100%; }
+html { background: var(--bg); }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.5;
+  font-feature-settings: "cv11", "ss01", "calt";
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+.mono { font-family: var(--font-mono); }
+.tnum { font-variant-numeric: tabular-nums; }
+
+@layer base {
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  input:focus-visible, textarea:focus-visible, select:focus-visible { outline-offset: 0; }
+  ::placeholder { color: var(--faint); opacity: 1; }
+  ::selection { background: color-mix(in srgb, var(--accent) 38%, transparent); }
+  h1, h2, h3 { letter-spacing: -0.011em; }
+  code, kbd, samp, pre { font-family: var(--font-mono); font-feature-settings: "calt" 0; }
+  table, td, th, input[type="number"] { font-variant-numeric: tabular-nums; }
+  input[type="checkbox"], input[type="radio"], input[type="range"], progress { accent-color: var(--accent); }
+  a, button, [role="button"], [role="tab"], [role="menuitem"], [role="option"], input, select, textarea, summary {
+    transition-property: color, background-color, border-color, box-shadow, opacity, filter, transform;
+    transition-duration: var(--dur);
+    transition-timing-function: var(--ease);
+  }
+}
+
+/* thin scrollbars everywhere */
+* { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 8px; border: 2px solid transparent; background-clip: content-box; }
+*::-webkit-scrollbar-thumb:hover { background: var(--faint); background-clip: content-box; }
+*::-webkit-scrollbar-track, *::-webkit-scrollbar-corner { background: transparent; }
+
+@keyframes ls-spin { to { transform: rotate(360deg); } }
+@keyframes ls-pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 0.9; } }
+@keyframes ls-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.985); } to { opacity: 1; transform: none; } }
+@keyframes ls-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ls-shimmer { 0% { background-position: 120% 0; } 100% { background-position: -120% 0; } }
+
+/* Shared look of the shell primitives (components/shell). Tailwind utilities can still override every property. */
+@layer components {
+  /* Filled call-to-action: brand gradient, top sheen, colored halo on hover. */
+  .ls-primary {
+    color: var(--on-grad);
+    background-image: var(--grad-sheen), var(--grad-primary);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12), 0 1px 2px rgba(0, 0, 0, 0.45);
+  }
+  .ls-primary:hover:not(:disabled) { filter: brightness(1.1) saturate(1.05); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18), var(--glow-soft); }
+  .ls-primary:active:not(:disabled) { filter: brightness(0.94); transform: translateY(0.5px); }
+  .ls-primary:disabled { background-image: none; background-color: var(--surface-4); color: var(--faint); box-shadow: none; }
+  .ls-gradient-text { background-image: var(--grad-brand); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  /* The brand gradient starts at a bright cyan that is unreadable as text on light surfaces: use the theme's own accents there. */
+  html[data-theme="light"] .ls-gradient-text { background-image: linear-gradient(135deg, var(--accent-3) 0%, var(--accent) 48%, var(--accent-2) 100%); }
+  /* Elevated layer: blurred translucent fill with a luminous edge. */
+  .ls-glass { background: var(--pop); -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4); }
+  /* Login and setup backdrop: a faint aurora in the three lead hues over the page background. */
+  .ls-aurora {
+    background-image:
+      radial-gradient(720px 440px at 50% -6%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 70%),
+      radial-gradient(520px 380px at 88% 96%, color-mix(in srgb, var(--accent-2) 16%, transparent), transparent 70%),
+      radial-gradient(440px 320px at 8% 88%, color-mix(in srgb, var(--accent-3) 11%, transparent), transparent 70%);
+  }
+  .ls-pop { animation: ls-pop-in 140ms var(--ease); transform-origin: top; }
+  .ls-fade { animation: ls-fade-in 140ms var(--ease); }
+  .ls-skeleton {
+    border-radius: 6px;
+    background-color: var(--surface-3);
+    background-image: linear-gradient(100deg, transparent 30%, color-mix(in srgb, var(--text) 7%, transparent) 50%, transparent 70%);
+    background-size: 240% 100%;
+    animation: ls-shimmer 1.6s linear infinite;
+  }
+}
+
+/* Toasts (components/shell/Toaster.tsx) */
+@keyframes ls-toast-in { from { opacity: 0; transform: translateY(var(--ls-toast-from, 8px)); } to { opacity: 1; transform: none; } }
+@keyframes ls-toast-progress { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+.ls-toast { animation: ls-toast-in 160ms ease-out; }
+.ls-toast-progress { transform-origin: left center; animation-name: ls-toast-progress; animation-timing-function: linear; animation-fill-mode: forwards; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 1ms !important; scroll-behavior: auto !important; }
+  .ls-pop, .ls-fade, .ls-skeleton { animation: none; }
+  .ls-toast { animation: none; }
+  .ls-toast-progress { animation: none; display: none; }
+}
+@media print { [data-toaster] { display: none !important; } }
+
+/* The setup summary (components/onboarding/SummaryPage.tsx) prints as a plain black on white document: no scrolling box, no theme colors, no controls. */
+@media print {
+  body:has(.ls-print-sheet) { display: block; height: auto; overflow: visible; background: #fff; }
+  .ls-print-sheet {
+    height: auto !important; overflow: visible !important; background: #fff !important; color: #111;
+    --text: #111; --muted: #444; --faint: #666; --line: #cfd4dc; --line-strong: #aeb4bf; --divider: #e1e4ea; --bg: #fff;
+    --surface-1: #fff; --surface-2: #f4f5f7; --surface-3: #eceef1; --tag-bg: #eceef1;
+    --ok: var(--paper-ok); --warn: var(--paper-warn); --err: var(--paper-err); --accent: var(--paper-accent); --accent-text: var(--paper-accent);
+    --ok-bg: #e7f6ef; --warn-bg: #fdf1e1; --err-bg: #fde9ee; --info-bg: #e8effd; --accent-bg: #e8effd; --info: var(--paper-accent);
+    --accent-4-line: #9fd8bf; --accent-5-line: #ecc78e; --accent-6-line: #efa2b3; --accent-line: #a9c0f2; --accent-2-bg: #f0eafc; --accent-2-line: #c8b6f1; --accent-2: var(--paper-accent-2);
+  }
+  .ls-print-hide { display: none !important; }
+}
+
+/*
+ * Sign-in and account pages (components/auth/AuthShell.tsx and the pages that use it). Everything here is prefixed ls-auth-.
+ * AuthShell (and the re-authentication dialog) put `ls-auth-scope` on their root and may set --brand-accent, --ls-auth-grad and --ls-auth-on
+ * inline from the account branding; without branding the theme's own accent and --grad-primary apply.
+ */
+.ls-auth-scope {
+  --ls-auth-c1: var(--brand-accent, var(--accent));
+  --ls-auth-c2: var(--accent-2);
+  --ls-auth-c3: var(--accent-3);
+  --ls-auth-glow: 34%;
+}
+html[data-theme="light"] .ls-auth-scope { --ls-auth-glow: 24%; }
+
+/* The primary button on these pages follows the brand accent. */
+.ls-auth-scope .ls-primary { background-image: var(--grad-sheen), var(--ls-auth-grad, var(--grad-primary)); color: var(--ls-auth-on, var(--on-grad)); }
+.ls-auth-scope .ls-primary:hover:not(:disabled) { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18), 0 0 28px -6px var(--ls-auth-c1); }
+.ls-auth-scope .ls-primary:disabled { background-image: none; color: var(--faint); }
+.ls-auth-scope input:focus-visible { outline: none; } /* the field box already shows a border and a glow while it holds focus */
+.ls-auth-press:active:not(:disabled) { transform: scale(0.985); }
+
+/* Brand panel and its slow aurora: three soft radial lights that drift. Pure gradients, no blur filter, no noise. */
+.ls-auth-panel { position: relative; isolation: isolate; overflow: hidden; background: var(--surface-1); }
+.ls-auth-aurora { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+.ls-auth-aurora-top { bottom: auto; height: 340px; -webkit-mask-image: linear-gradient(to bottom, #000 40%, transparent); mask-image: linear-gradient(to bottom, #000 40%, transparent); }
+.ls-auth-blob { position: absolute; border-radius: 9999px; will-change: transform; }
+.ls-auth-blob-1 { width: 84%; height: 64%; left: -20%; top: -16%; background: radial-gradient(closest-side, color-mix(in srgb, var(--ls-auth-c1) var(--ls-auth-glow), transparent), transparent); animation: ls-auth-drift-a 26s ease-in-out infinite alternate; }
+.ls-auth-blob-2 { width: 78%; height: 60%; right: -24%; bottom: -12%; background: radial-gradient(closest-side, color-mix(in srgb, var(--ls-auth-c2) var(--ls-auth-glow), transparent), transparent); animation: ls-auth-drift-b 32s ease-in-out infinite alternate; }
+.ls-auth-blob-3 { width: 52%; height: 40%; left: 6%; bottom: 10%; background: radial-gradient(closest-side, color-mix(in srgb, var(--ls-auth-c3) calc(var(--ls-auth-glow) * 0.7), transparent), transparent); animation: ls-auth-drift-c 38s ease-in-out infinite alternate; }
+@keyframes ls-auth-drift-a { from { transform: translate3d(0, 0, 0) scale(1); } to { transform: translate3d(14%, 10%, 0) scale(1.12); } }
+@keyframes ls-auth-drift-b { from { transform: translate3d(0, 0, 0) scale(1.05); } to { transform: translate3d(-12%, -12%, 0) scale(0.94); } }
+@keyframes ls-auth-drift-c { from { transform: translate3d(0, 0, 0) scale(0.92); } to { transform: translate3d(18%, -8%, 0) scale(1.1); } }
+/* A faint static light on the form side. */
+.ls-auth-halo { background-image: radial-gradient(680px 340px at 50% -120px, color-mix(in srgb, var(--ls-auth-c1) 14%, transparent), transparent 70%); }
+
+/* Form card: glass fill, luminous top edge in the brand accent. */
+.ls-auth-card {
+  position: relative;
+  background: var(--pop);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  backdrop-filter: blur(18px) saturate(1.4);
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  box-shadow: var(--shadow-menu), 0 28px 70px -40px color-mix(in srgb, var(--ls-auth-c1) 55%, transparent);
+  animation: ls-auth-rise 380ms var(--ease) both;
+}
+.ls-auth-card::before {
+  content: "";
+  position: absolute;
+  inset: -1px 36px auto;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--ls-auth-c1), var(--ls-auth-c2), transparent);
+}
+@keyframes ls-auth-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+
+/* One step of a multi-step form: fades in without moving its neighbours. */
+.ls-auth-step { animation: ls-auth-step-in 220ms var(--ease) both; }
+@keyframes ls-auth-step-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+/* Rotating feature highlight: every item sits in the same grid cell, so the box never changes height. */
+.ls-auth-highlight { transition: opacity 520ms var(--ease), transform 520ms var(--ease), visibility 0s linear 0s; }
+.ls-auth-highlight[data-active="false"] { opacity: 0; transform: translateY(8px); visibility: hidden; transition-delay: 0s, 0s, 520ms; }
+.ls-auth-dot { position: relative; display: block; height: 6px; width: 6px; overflow: hidden; border-radius: 9999px; background: var(--line-strong); transition: width 260ms var(--ease), background-color 200ms var(--ease); }
+.ls-auth-dot[data-active="true"] { width: 26px; }
+.ls-auth-dot-fill { position: absolute; inset: 0; transform-origin: left center; background: var(--ls-auth-c1); }
+.ls-auth-dot-fill[data-run="true"] { transform: scaleX(0); animation: ls-auth-dot-fill var(--ls-auth-dot-ms, 6000ms) linear forwards; }
+@keyframes ls-auth-dot-fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
+/* Password strength meter: five segments that fill from the left. */
+.ls-auth-seg { position: relative; height: 4px; overflow: hidden; border-radius: 9999px; background: var(--surface-4); }
+.ls-auth-seg-fill { position: absolute; inset: 0; border-radius: inherit; transform: scaleX(0); transform-origin: left center; transition: transform 320ms var(--ease), background-color 240ms var(--ease); }
+.ls-auth-seg[data-on="true"] > .ls-auth-seg-fill { transform: none; }
+
+/* Success check that draws itself. */
+.ls-auth-check { animation: ls-auth-pop 420ms var(--ease) both; }
+.ls-auth-tick path { stroke-dasharray: 26; stroke-dashoffset: 26; animation: ls-auth-draw 460ms 180ms var(--ease) forwards; }
+@keyframes ls-auth-pop { from { opacity: 0; transform: scale(0.7); } to { opacity: 1; transform: none; } }
+@keyframes ls-auth-draw { to { stroke-dashoffset: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .ls-auth-blob, .ls-auth-card, .ls-auth-step, .ls-auth-check { animation: none; }
+  .ls-auth-tick path { animation: none; stroke-dashoffset: 0; }
+  .ls-auth-highlight, .ls-auth-dot, .ls-auth-seg-fill { transition: none; }
+  .ls-auth-dot-fill[data-run="true"] { animation: none; transform: none; }
+  .ls-auth-press:active:not(:disabled) { transform: none; }
+}

@@ -1,0 +1,8 @@
+title: dbt basics with the lakehouse project
+summary: Learn models, seeds, sources, tests and ref() on the dbt project that ships with this workspace, then run dbt and read the lineage from the app.
+kind: course
+category: Data engineer
+level: Beginner
+color: orange
+icon: dbt
+order: 20

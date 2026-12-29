@@ -1,0 +1,49 @@
+#!/usr/sbin/nft -f
+# Loopback rules for hosted apps (optional extra layer; the helper reports it as the `loopback_filter` capability when this table is loaded).
+#
+# Every sandbox unit runs in lakehouse-sandbox.slice, whose cgroup path is lakehouse.slice/lakehouse-sandbox.slice (a dash in a slice name is a level in the
+# tree), so the match is the second-level ancestor of the sending socket. DynamicUser gives every run a different uid, so a per-uid rule is impossible; the
+# cgroup is the stable handle. A hosted app keeps loopback (the platform proxies to it there, and it calls the platform's API there), but only the ports
+# below: the API and the environment instances, and the apps' own listen ports. The platform's other loopback services (databases, the AI gateway, MLflow,
+# serving) are not reachable from an app. Notebook kernels and pip never get loopback at all (IPAddressDeny in their unit).
+#
+# systemd or Landlock limits hosted app TCP binds. The input chain also blocks traffic from outside the machine, including UDP, which Landlock does not cover.
+#
+# What this file does NOT do: stop another local process from connecting to an app's port on loopback. Other hosted apps may (their output rule allows the app
+# ports above, and they share the slice), and so may any process on the machine. Kernels cannot (IPAddressDeny covers loopback, or a private network namespace).
+# A rule that told senders apart would need a per-run rule written by the helper after the unit's cgroup exists (nft stores cgroup ids, and the slice level
+# cannot tell one app from another), or a ct mark that other software on the machine may also use; neither is done. An app that must not be reachable around the
+# platform proxy has to check the requests it serves itself.
+#
+# The slice must exist when the rules are loaded (nft stores the cgroup's id, not its name): lakehouse-sandbox-anchor.service keeps it alive and
+# lakehouse-sandbox-nft.service loads this file after it. Needs the nft_socket kernel module (Ubuntu's kernel has it).
+#
+# install-sandbox.sh rewrites the three `define` lines from its options (--api-port, --instance-base-port); edit them by hand if you run this file yourself.
+# The defaults below match scripts/start-prod.sh: the launcher on 8000, environment instances on 18001 and up, hosted apps on 8600-8699 plus 1000 per environment.
+define api_ports = { 8000 }
+define instance_ports = { 18001-18999 }
+define app_ports = { 8600-8699, 9600-9699, 10600-10699, 11600-11699, 12600-12699, 13600-13699, 14600-14699, 15600-15699, 16600-16699, 17600-17699 }
+
+add table inet lakehouse_sandbox
+delete table inet lakehouse_sandbox
+
+table inet lakehouse_sandbox {
+    chain output {
+        type filter hook output priority filter; policy accept;
+
+        # the local DNS stub (systemd-resolved) is how a sandbox resolves names
+        socket cgroupv2 level 2 "lakehouse.slice/lakehouse-sandbox.slice" oifname "lo" ct state new ip daddr 127.0.0.53 meta l4proto { tcp, udp } th dport 53 accept
+
+        # the platform's API, the environment instances and the apps' own ports
+        socket cgroupv2 level 2 "lakehouse.slice/lakehouse-sandbox.slice" oifname "lo" ct state new tcp dport { $api_ports, $instance_ports, $app_ports } accept
+
+        # only NEW connections are judged: the answers an app sends on connections the platform opened are established traffic and pass untouched.
+        # everything else on loopback is refused at once (a reset, not a silent drop, so a blocked call fails fast instead of hanging)
+        socket cgroupv2 level 2 "lakehouse.slice/lakehouse-sandbox.slice" oifname "lo" ct state new meta l4proto tcp reject with tcp reset
+        socket cgroupv2 level 2 "lakehouse.slice/lakehouse-sandbox.slice" oifname "lo" ct state new reject
+    }
+    chain input {
+        type filter hook input priority filter; policy accept;
+        socket cgroupv2 level 2 "lakehouse.slice/lakehouse-sandbox.slice" iifname != "lo" ct state new drop
+    }
+}

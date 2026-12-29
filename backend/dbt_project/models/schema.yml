@@ -1,0 +1,25 @@
+version: 2
+
+models:
+  - name: sales_by_franchise
+    description: Revenue per franchise computed from the `sales_transactions` seed.
+    columns:
+      - name: franchise
+        description: Franchise name.
+        tests: [unique, not_null]
+      - name: revenue
+        description: Sum of quantity times unit price.
+
+seeds:
+  - name: sales_transactions
+    description: Point of sale line items per franchise.
+  - name: raw_customers
+    description: Storefront customer export, loaded by `dbt seed`.
+    columns:
+      - name: customer_id
+        tests: [unique, not_null]
+  - name: raw_orders
+    description: Storefront order export, loaded by `dbt seed`.
+    columns:
+      - name: order_id
+        tests: [unique, not_null]

@@ -1,0 +1,20 @@
+# Socket that starts one lakehouse-sandbox-helper per connection. install-sandbox.sh replaces @SERVICE_USER@ and writes this to /etc/systemd/system/.
+# Only the platform's service account can connect (mode 0600, owned by it); the helper checks the peer's uid again. Accept=yes: every connection is its own
+# short-lived root process, and a notebook kernel keeps its connection open for as long as the kernel lives, so the connection limit must stay above the
+# helper's `max_units` (96 by default).
+[Unit]
+Description=Lakehouse Studio sandbox helper socket
+Documentation=file:///usr/local/lib/lakehouse-sandbox/lakehouse-sandbox-helper
+
+[Socket]
+ListenStream=/run/lakehouse-sandbox/helper.sock
+SocketUser=@SERVICE_USER@
+SocketMode=0600
+DirectoryMode=0755
+Accept=yes
+MaxConnections=256
+Backlog=64
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,8 @@
+title: Run your first job
+summary: Create a job of SQL and dbt tasks, run it, read the logs, put it on a schedule and repair a failed run.
+kind: course
+category: Data engineer
+level: Beginner
+color: blue
+icon: jobs
+order: 40

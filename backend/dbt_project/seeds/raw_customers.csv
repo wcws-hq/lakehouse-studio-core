@@ -1,0 +1,13 @@
+customer_id,full_name,region,signed_up_at
+1,Ada Lovelace,south,2026-07-03 14:00:00
+2,Grace Hopper,east,2026-06-13 22:00:00
+3,Alan Turing,west,2026-09-11 16:00:00
+4,Edsger Dijkstra,north,2026-05-09 15:00:00
+5,Barbara Liskov,south,2026-06-22 00:00:00
+6,Donald Knuth,east,2026-09-09 02:00:00
+7,Margaret Hamilton,west,2026-07-31 17:00:00
+8,Linus Torvalds,north,2026-09-01 05:00:00
+9,Radia Perlman,south,2026-06-08 16:00:00
+10,Ken Thompson,east,2026-07-24 16:00:00
+11,Dennis Ritchie,west,2026-05-05 05:00:00
+12,Frances Allen,north,2026-09-08 00:00:00

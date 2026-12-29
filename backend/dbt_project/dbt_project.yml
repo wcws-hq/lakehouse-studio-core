@@ -1,0 +1,27 @@
+name: lakehouse
+version: "1.0.0"
+profile: lakehouse
+model-paths: ["models"]
+seed-paths: ["seeds"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+vars:
+  min_order_amount: 0
+models:
+  lakehouse:
+    +materialized: table
+    staging:
+      +materialized: view
+      +tags: ["staging"]
+    marts:
+      +materialized: table
+      +tags: ["marts"]
+seeds:
+  lakehouse:
+    raw_customers:
+      +column_types:
+        signed_up_at: timestamp
+    raw_orders:
+      +column_types:
+        ordered_at: timestamp
+        amount: double

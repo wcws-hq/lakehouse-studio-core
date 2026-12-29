@@ -1,0 +1,43 @@
+{
+  "service_user": "lakehouse",
+  "sandbox_group": "lakehouse-sandbox",
+  "data_roots": ["/srv/lakehouse/data"],
+  "rw_roots": [
+    "/srv/lakehouse/data/sandbox",
+    "/srv/lakehouse/data/apps",
+    "/srv/lakehouse/data/envs/*/sandbox",
+    "/srv/lakehouse/data/envs/*/apps"
+  ],
+  "exec_roots": [
+    "/usr/bin",
+    "/bin",
+    "/usr/local/bin",
+    "/srv/lakehouse/app/backend/.venv",
+    "/srv/lakehouse/.local/share/uv/python"
+  ],
+  "ro_roots": [
+    "/srv/lakehouse/app/backend/.venv",
+    "/srv/lakehouse/app/backend/app",
+    "/srv/lakehouse/.local/share/uv/python",
+    "/srv/lakehouse/data/sandbox",
+    "/srv/lakehouse/data/envs/*/sandbox"
+  ],
+  "deny_roots": [
+    "/srv/lakehouse/data",
+    "/srv/lakehouse/.config",
+    "/srv/lakehouse/app/backend/data",
+    "/srv/lakehouse/app/backend/warehouse.duckdb"
+  ],
+  "hide": [],
+  "max": {
+    "memory_mb": 16384,
+    "tasks": 4096,
+    "cpu_percent": 800,
+    "runtime_seconds": 0,
+    "open_files": 65536,
+    "file_mb": 16384,
+    "scratch_mb": 262144
+  },
+  "max_units": 96,
+  "slice": "lakehouse-sandbox.slice"
+}

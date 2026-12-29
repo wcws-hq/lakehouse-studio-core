@@ -1,0 +1,55 @@
+/*
+ * Copyright (c) 2026 Sohaib Khan. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+
+/* The knowledge graph canvas takes its chrome from the app tokens, so every theme (oled, dark, light) restyles it. */
+.lk-graph .react-flow {
+  --xy-background-color: var(--bg);
+  --xy-edge-label-background-color: var(--panel);
+  --xy-edge-label-color: var(--text);
+  --xy-controls-button-background-color: var(--panel);
+  --xy-controls-button-background-color-hover: var(--surface-3);
+  --xy-controls-button-color: var(--text);
+  --xy-controls-button-color-hover: var(--text);
+  --xy-controls-button-border-color: var(--divider);
+  --xy-controls-box-shadow: var(--shadow-card);
+  --xy-minimap-background-color: var(--panel);
+  --xy-minimap-mask-background-color: color-mix(in srgb, var(--bg) 72%, transparent);
+  --xy-minimap-mask-stroke-color: var(--accent);
+  --xy-minimap-mask-stroke-width: 1.5;
+  --xy-handle-background-color: var(--muted);
+  --xy-handle-border-color: var(--bg);
+}
+
+.lk-graph .react-flow__minimap {
+  overflow: hidden;
+  border: 1px solid var(--divider);
+  border-radius: 10px;
+  box-shadow: var(--shadow-card);
+}
+
+.lk-graph .react-flow__controls {
+  overflow: hidden;
+  border: 1px solid var(--divider);
+  border-radius: 10px;
+}
+
+.lk-graph .react-flow__controls-button {
+  border-bottom-color: var(--divider);
+}
+
+.lk-graph .react-flow__controls-button svg {
+  fill: currentColor;
+}
+
+.lk-graph .react-flow__edge-textbg {
+  stroke: var(--divider);
+  stroke-width: 1;
+}
+
+.lk-graph .react-flow__edge.animated path,
+.lk-graph .react-flow__edge-path {
+  transition: opacity 150ms var(--ease), stroke-width 150ms var(--ease);
+}

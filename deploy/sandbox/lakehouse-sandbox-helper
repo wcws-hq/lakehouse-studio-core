@@ -1,0 +1,1364 @@
+#!/usr/bin/python3
+# Copyright (c) 2026 Sohaib Khan. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""Lakehouse Studio sandbox helper: starts confined transient systemd units for the platform. Runs as root, Python standard library only.
+
+Installed as /usr/local/lib/lakehouse-sandbox/lakehouse-sandbox-helper by deploy/sandbox/install-sandbox.sh and started once per connection by
+lakehouse-sandbox.socket (Accept=yes) through lakehouse-sandbox@.service. The socket is owned by the platform's service user with mode 0600; the helper
+also checks SO_PEERCRED, so a second local user could not use it even if the mode were loosened. One connection carries one request:
+
+    ping     -> capabilities (probed, cached 30 s), ceilings, config digest, warnings
+    run      -> validate, start `systemd-run --pipe --wait` with properties fixed in this file, stream stdin/stdout/stderr as frames, send the exit frame
+    remove   -> `rm -rf --one-file-system` of a directory the sandbox may have made unreadable, after the same path rules as `run`
+    status   -> the sandboxes that are running now
+
+The wire protocol is version 1 and is described in backend/app/sandbox/spec.py (the request) and backend/app/sandbox/systemd_runner.py (the client).
+Everything a client sends is data; this file decides every systemd property, the user, the group and the directories that get bound. Nothing in the
+request can add a property, choose a user, reach a path outside the configured roots, or run as root. Nothing here ever runs the sandboxed program as root.
+
+Command line (used by the installer and by scripts/vm_sandbox_selftest.sh):
+
+    lakehouse-sandbox-helper serve [--config FILE]        # what the socket unit runs; speaks the protocol on fd 0
+    lakehouse-sandbox-helper capabilities [--config FILE] # probe this host now and print JSON
+    lakehouse-sandbox-helper check-config [--config FILE] # validate the config file, print the parsed summary
+    lakehouse-sandbox-helper argv [--config FILE]         # read a `run` request on stdin, validate it, print the exact systemd-run argv (JSON or NUL-separated)
+
+Decisions (resolved here, in one place, so a reviewer does not have to hunt for them)
+
+1. Transient SYSTEM units, not user units, bwrap or sudo: see docs/security-guide.md. Units are not started with --collect so a unit that failed (oom-kill, timeout,
+   signal) stays loaded until this helper has read its Result and called `reset-failed`; a unit that succeeded is garbage collected by systemd on its own.
+2. SystemCallFilter: allow `@system-service` (what common services, Python, numpy, pandas, duckdb, matplotlib, streamlit, uvicorn, flask and pip need), then deny
+   `@privileged @mount @swap @reboot @raw-io @module @debug @cpu-emulation @obsolete`. `@resources` is NOT denied: setrlimit, nice, sched_setaffinity and
+   setpriority are used by OpenBLAS, multiprocessing, joblib and `ulimit` in %sh cells, and the limits that matter are enforced by the cgroup, not by refusing the
+   call. SystemCallErrorNumber=EPERM turns a denied call into an ordinary error instead of SIGSYS, so a library that probes an optional feature keeps running.
+   The allow list and the deny list are separate --property assignments because systemd subtracts a later `~` assignment from an earlier allow list;
+   one assignment cannot mix both. RestrictNamespaces, the empty capability set and NoNewPrivileges do the heavy lifting; the filter shrinks kernel surface. io_uring
+   and userfaultfd are denied on top of those groups: they are in @system-service, nothing in the stack above needs them (asyncio, uvicorn and duckdb use epoll and
+   plain threads), and they are the most frequent source of local kernel privilege escalations.
+   A third assignment, `SystemCallFilter=~bind listen accept accept4`, goes on kernels (notebooks and job Python) and on pip with network access: it is the substitute for
+   SocketBindDeny, which is silently ignored by a systemd built without BPF_FRAMEWORK (Ubuntu 24.04). The call names are exact (not a group); `connect`, `sendto`,
+   `recvfrom`, `recvmsg` and `socketpair` stay allowed, so clients, DNS (getaddrinfo), UDP clients, asyncio and multiprocessing pools and queues work. AF_UNIX
+   bind and listen are covered too (multiprocessing's forkserver start method and `multiprocessing.Manager` need them and fail with EPERM; Python 3.14 makes
+   forkserver the default on Linux, so code there passes `get_context("fork")` or `"spawn"`). The units run natively on arm64 or amd64 only
+   (SystemCallArchitectures=native), so there is no `socketcall` multiplexer to bypass the filter. Hosted apps get no such filter (they bind their one port).
+3. DynamicUser=yes with Group=<sandbox group>: systemd allocates a throw-away uid for User=lbx-<name>-<random> and uses the existing static group
+   `lakehouse-sandbox` as the primary group (it only allocates a dynamic group when the named group does not exist). Workspace directories are owned by the
+   service user, group lakehouse-sandbox, mode 2770, so the dynamic uid reaches them through the group, files it creates (UMask=0007, setgid directories) are group
+   read-write for the platform, and the platform reads and deletes them without sudo. SupplementaryGroups= is therefore not needed; scripts/vm_sandbox_selftest.sh
+   asserts that the process really has that gid.
+4. BindPaths/BindReadOnlyPaths at the SAME absolute path (no translation) on top of `TemporaryFileSystem=<root>:ro` for every hidden root that exists on this host,
+   evaluated per run (a missing path would fail the unit). ProtectHome=yes hides /home, /root and /run/user; ProtectHome=tmpfs is used instead only when a bound path
+   lives there (the base interpreter of `uv python` often does), because a path cannot be bound below an inaccessible directory. /run is hidden too, so the
+   sandbox cannot see the helper's socket; `-/run/systemd/resolve` (DNS stub, egress only) and `-/run/systemd/userdb` (so getpwuid works for the dynamic uid)
+   are bound back read-only.
+5. rw_roots: shell-style patterns in the config with `*` standing for exactly one path component. The installer writes, for the data home D and every environment
+   (D/envs/*): D/sandbox, D/apps, D/envs/*/sandbox and D/envs/*/apps. A requested rw directory must be strictly below one of them. ro_roots and deny_roots use the
+   same patterns; when both match, the more specific (more components) wins, so `D/sandbox` can be allowed inside a denied `D`. Every client path must be its own
+   realpath (no symlink at any component), made of [A-Za-z0-9_.+@/-] only, so nothing is ever quoted, split or expanded by systemd.
+6. The platform's own addresses: `ip -j addr` at the start of every network run (a few milliseconds). If `ip` is missing or its output is unreadable the list is
+   empty, the run goes ahead and `ping` reports a warning ("own addresses not blocked"); the fixed ranges (loopback, link-local, metadata) stay denied.
+7. Capabilities (`ping`): functional probes, not guesses, cached 30 s in /run/lakehouse-sandbox/caps.json (root-only directory).
+   namespaces        a unit with ProtectSystem=strict, PrivateTmp, PrivateNetwork, TemporaryFileSystem and ProtectProc starts
+   dynamic_user      `systemd-run -p DynamicUser=yes true` works
+   cgroup_limits     cgroup v2 offers memory, pids and cpu at the root (what system.slice can be given; systemd enables a controller when the first unit asks for it, so
+                     system.slice's own cgroup.controllers is too early to read) AND a unit with MemoryMax, TasksMax and CPUQuota really gets memory.max, pids.max, cpu.max
+   ip_filter         `systemd-run -p IPAddressDeny=any` starts AND a loopback connect that works without the property is refused with it (older kernels and some
+                     containers start the unit and silently ignore the property, which is why the connect is tried)
+   socket_bind_filter  a unit with the seccomp properties a kernel gets (`SystemCallFilter=~bind listen accept accept4`, EPERM) cannot bind (a permission error) while socketpair
+                     still works, and the same code binds without them. This is a system call filter, so it works on Ubuntu 24.04's systemd 255 even though that build has no
+                     BPF_FRAMEWORK (`systemctl --version` shows -BPF_FRAMEWORK) and silently ignores SocketBindDeny. The capability is about kernels and pip, not apps: an
+                     app's one-port rule is SocketBindAllow, which still needs the framework; lakehouse-sandbox.nft closes the outside of that gap (inbound traffic to the slice is dropped).
+   loopback_filter   `nft list table inet lakehouse_sandbox` succeeds (the optional table in lakehouse-sandbox.nft is loaded)
+8. A helper that dies leaves no sandbox behind: each unit is started with BindsTo=/After= on this helper's own service instance (read from /proc/self/cgroup),
+   so systemd stops it when the helper stops. A client that disconnects mid-run gets its unit killed by the helper.
+9. No per-connection lock for `max_units`: the count is read from systemd just before the start, so concurrent starts can overshoot the limit by the number of
+   starts racing at that instant. The limit is a safety net against a runaway client, not an accounting boundary.
+10. The exit status of the main process can be one of systemd's own start-failure codes (200..243, for example 226 = namespace setup failed). When the run ended
+    within 3 s, produced no output and has such a status it is reported as `start-failed` with a plain sentence; the journal of this helper has the detail.
+11. pip with network none (what the platform uses) keeps PrivateNetwork=yes but may create AF_INET sockets: pip_runner.py runs a relay on the unit's own
+    127.0.0.1 that forwards to the package proxy's unix socket. The private namespace has only its own loopback, so nothing leaves the unit. That relay has to
+    bind, listen and accept, so this unit is the one place the seccomp server filter is NOT applied (server_filter_applies); a listener in an empty network
+    namespace is reachable only by processes of the same unit. A kernel with network none gets AF_UNIX only and the server filter.
+"""
+from __future__ import annotations
+
+import argparse
+import glob
+import grp
+import hashlib
+import ipaddress
+import json
+import os
+import pwd
+import re
+import secrets
+import selectors
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+
+VERSION = "1.0.0"
+WIRE_VERSION = 1
+# Set at install time on hosts where systemd cannot enforce SocketBindAllow.
+LANDLOCK_BIND = False
+DEFAULT_CONFIG = "/etc/lakehouse/sandbox.json"
+CAPS_CACHE = "/run/lakehouse-sandbox/caps.json"
+CAPS_TTL = 30.0
+MAX_REQUEST = 64 * 1024
+MAX_FRAME = 65536
+SYSTEM_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
+RM_ARGV = ["rm", "-rf", "--one-file-system", "--"]  # GNU rm; scripts/check_sandbox_helper.py swaps it on a machine whose rm has no such flag
+CLEAN_ENV = {"PATH": SYSTEM_PATH, "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"}
+
+# frame tags, server to client
+T_STDOUT, T_STDERR, T_EXIT = 1, 2, 3
+# frame tags, client to server
+C_STDIN, C_STDIN_EOF, C_KILL, C_TERMINATE = 1, 2, 3, 4
+CLIENT_TAGS = (C_STDIN, C_STDIN_EOF, C_KILL, C_TERMINATE)
+
+KINDS = ("kernel", "app", "pip")
+NETWORKS = ("egress", "none")
+STDERR_MODES = ("merge", "discard")
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+SAFE_PATH_RE = re.compile(r"^/[A-Za-z0-9_.+@/-]*$")
+FORBIDDEN_ENV_PREFIXES = ("LD_", "SYSTEMD_", "MALLOC_")
+FORBIDDEN_ENV_NAMES = frozenset({"GCONV_PATH", "NLSPATH", "LOCPATH", "HOSTALIASES", "RES_OPTIONS", "NOTIFY_SOCKET", "INVOCATION_ID", "JOURNAL_STREAM",
+                                 "LISTEN_FDS", "LISTEN_PID", "LISTEN_FDNAMES", "WATCHDOG_USEC", "WATCHDOG_PID"})
+MAX_ARGV, MAX_ARG_BYTES = 128, 32 * 1024
+MAX_ENV_VARS, MAX_ENV_BYTES = 256, 64 * 1024
+MAX_RW, MAX_RO, MAX_CIDRS = 8, 32, 32
+
+# The ceilings used when the config has no `max`, and the floors no request may go below. runtime_seconds 0 means "unlimited" (ceiling 0: no ceiling).
+DEFAULT_MAX = {"memory_mb": 16384, "tasks": 4096, "cpu_percent": 800, "runtime_seconds": 0, "open_files": 65536, "file_mb": 16384, "scratch_mb": 262144}
+MIN_LIMITS = {"memory_mb": 16, "tasks": 4, "cpu_percent": 5, "runtime_seconds": 0, "open_files": 16, "file_mb": 1, "scratch_mb": 1}
+LIMIT_KEYS = tuple(DEFAULT_MAX)
+SPEC_KEYS = ("kind", "name", "argv", "cwd", "env", "rw", "ro", "network", "limits", "listen_port", "block_cidrs", "stdin", "stderr")
+
+# Roots hidden behind an empty read-only tmpfs in every sandbox (when they exist), before the requested paths are bound back. /var/log is here because
+# world-readable files in it (package history, auth traces) say things about the host that code in a notebook has no business reading.
+BUILTIN_HIDE = ("/srv", "/opt", "/mnt", "/media", "/var/lib", "/var/backups", "/var/mail", "/var/spool", "/var/tmp", "/var/log", "/run")
+NEVER_HIDE = frozenset({"/", "/usr", "/etc", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/proc", "/sys", "/dev", "/tmp", "/var"})
+HOME_ROOTS = ("/home", "/root", "/run/user")
+
+# Destinations a sandbox must never reach (design: sandbox-design.md, Network). The platform's own services live on loopback, the metadata services of the
+# clouds on the link-local range and these single addresses.
+ALWAYS_DENY = ("0.0.0.0/8", "127.0.0.0/8", "::1/128", "::/128", "169.254.0.0/16", "fe80::/10", "100.100.100.200/32", "fd00:ec2::254/128")
+LOOPBACK_DENY = ("127.0.0.0/8", "::1/128")
+SYSCALL_ALLOW = "@system-service"
+SYSCALL_DENY = "~@privileged @mount @swap @reboot @raw-io @module @debug @cpu-emulation @obsolete io_uring_setup io_uring_enter io_uring_register userfaultfd"
+# Names, not a group: the calls that make a process a server. Denying them with a seccomp filter closes the hole that SocketBindDeny leaves on a systemd built
+# without BPF_FRAMEWORK (Ubuntu 24.04). `connect`, `sendto`, `recvfrom` and `socketpair` are untouched, so clients, DNS, UDP and asyncio keep working.
+SYSCALL_NO_SERVER = "~bind listen accept accept4"
+
+# systemd's own exit statuses for "the unit could not be set up" (sd-exec exit codes 200..243), with sentences for the ones an administrator can act on.
+START_FAILURES = {
+    200: "The working directory is not available inside the sandbox.",
+    203: "The program could not be executed. Check that its folder is among the read-only paths.",
+    216: "The sandbox group could not be set up. Check that the group exists.",
+    217: "The sandbox user could not be created.",
+    225: "The network could not be set up for the sandbox.",
+    226: "The filesystem view could not be set up. A path to bind may be missing.",
+    228: "The system call filter could not be installed.",
+    232: "The address family filter could not be installed.",
+}
+
+
+class Reject(Exception):
+    """A request the helper will not carry out. `code` is one of invalid, forbidden, unavailable, busy, failed; `message` is a plain sentence for the person."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+class ConfigError(Exception):
+    pass
+
+
+class FrameError(Exception):
+    pass
+
+
+def invalid(message: str) -> Reject:
+    """A refused request. A sentence that starts with a field name ("kind must be ...") gets "The field " in front so every message reads as a sentence."""
+    return Reject("invalid", "The field " + message if message[:1].islower() else message)
+
+
+# --------------------------------------------------------------------------- frames
+
+
+def encode_frame(tag: int, payload: bytes = b"") -> bytes:
+    if len(payload) > MAX_FRAME:
+        raise FrameError(f"a frame payload is at most {MAX_FRAME} bytes")
+    return struct.pack(">BI", tag, len(payload)) + payload
+
+
+class FrameReader:
+    """Incremental decoder: feed bytes as they arrive, take whole frames out. A length above MAX_FRAME is refused before any payload is buffered."""
+
+    def __init__(self, initial: bytes = b"", tags: tuple[int, ...] | None = None) -> None:
+        self._buf = bytearray(initial)
+        self._tags = tags
+
+    def feed(self, data: bytes) -> None:
+        self._buf += data
+
+    def next(self) -> tuple[int, bytes] | None:
+        if len(self._buf) < 5:
+            return None
+        tag, length = struct.unpack(">BI", bytes(self._buf[:5]))
+        if self._tags is not None and tag not in self._tags:
+            raise FrameError(f"unknown frame tag {tag}")
+        if length > MAX_FRAME:
+            raise FrameError(f"a frame announces {length} bytes; the limit is {MAX_FRAME}")
+        if len(self._buf) < 5 + length:
+            return None
+        payload = bytes(self._buf[5:5 + length])
+        del self._buf[:5 + length]
+        return tag, payload
+
+    def pending(self) -> int:
+        """Bytes of an incomplete frame; non-zero at end of stream means the stream was cut."""
+        return len(self._buf)
+
+
+# --------------------------------------------------------------------------- config
+
+
+def _parts(path: str) -> list[str]:
+    return [p for p in path.split("/") if p]
+
+
+def under(path: str, pattern: str, *, strict: bool = False) -> int | None:
+    """How many components of `pattern` match the start of `path` (its specificity), or None when `path` is not at or below it. `*` stands for exactly one
+    component. With `strict` the path must be below the root, not the root itself."""
+    path_parts, root_parts = _parts(path), _parts(pattern)
+    if len(path_parts) < len(root_parts) or (strict and len(path_parts) == len(root_parts)):
+        return None
+    for have, want in zip(path_parts, root_parts):
+        if want != "*" and have != want:
+            return None
+    return len(root_parts)
+
+
+def literal_prefix(pattern: str) -> str:
+    """The part of a root pattern before its first `*` component."""
+    kept = []
+    for part in _parts(pattern):
+        if part == "*":
+            break
+        kept.append(part)
+    return "/" + "/".join(kept)
+
+
+def allowed_by(path: str, allow: tuple[str, ...], deny: tuple[str, ...], *, strict: bool = False) -> bool:
+    """True when `path` is under an allow root and no deny root claims it more specifically (or as specifically)."""
+    best_allow = max((n for n in (under(path, root, strict=strict) for root in allow) if n is not None), default=None)
+    if best_allow is None:
+        return False
+    best_deny = max((n for n in (under(path, root) for root in deny) if n is not None), default=None)
+    return best_deny is None or best_allow > best_deny
+
+
+@dataclass(frozen=True)
+class Config:
+    service_user: str
+    sandbox_group: str
+    service_uid: int
+    sandbox_gid: int
+    data_roots: tuple[str, ...]
+    rw_roots: tuple[str, ...]
+    exec_roots: tuple[str, ...]
+    ro_roots: tuple[str, ...]
+    deny_roots: tuple[str, ...]
+    hide: tuple[str, ...]
+    max: dict
+    max_units: int
+    slice: str
+    digest: str
+
+
+CONFIG_KEYS = {"service_user", "sandbox_group", "data_roots", "rw_roots", "exec_roots", "ro_roots", "deny_roots", "hide", "max", "max_units", "slice"}
+CONFIG_REQUIRED = ("service_user", "sandbox_group", "data_roots", "rw_roots")
+
+
+def _config_paths(obj: dict, key: str, *, default: tuple[str, ...] = (), wildcards: bool = True) -> tuple[str, ...]:
+    value = obj.get(key, list(default))
+    if not isinstance(value, list) or not all(isinstance(p, str) for p in value):
+        raise ConfigError(f"`{key}` must be a list of absolute paths")
+    for path in value:
+        if not SAFE_PATH_RE.match(path.replace("*", "x")) or os.path.normpath(path) != path or path == "/":
+            raise ConfigError(f"`{key}` has an unusable path: {path!r} (absolute, normalized, letters digits _ . + @ - only, and not /)")
+        if "*" in path and (not wildcards or any("*" in part and part != "*" for part in _parts(path))):
+            raise ConfigError(f"`{key}` has an unusable pattern: {path!r} (`*` may only stand for a whole path component)")
+    return tuple(value)
+
+
+def parse_config(obj: object, *, ids: tuple[int, int] | None = None) -> Config:
+    """Validate a decoded config object. `ids` is (service uid, sandbox gid) for tests; otherwise both are resolved from the system accounts."""
+    if not isinstance(obj, dict):
+        raise ConfigError("the config must be a JSON object")
+    unknown = sorted(set(obj) - CONFIG_KEYS)
+    if unknown:
+        raise ConfigError(f"unknown settings: {', '.join(unknown)}")
+    for key in CONFIG_REQUIRED:
+        if key not in obj:
+            raise ConfigError(f"`{key}` is missing")
+    user, group = obj["service_user"], obj["sandbox_group"]
+    for key, value in (("service_user", user), ("sandbox_group", group)):
+        if not isinstance(value, str) or not re.match(r"^[a-z_][a-z0-9_-]{0,31}$", value):
+            raise ConfigError(f"`{key}` must be an account name")
+    if ids is None:
+        try:
+            uid, gid = pwd.getpwnam(user).pw_uid, grp.getgrnam(group).gr_gid
+        except KeyError as e:
+            raise ConfigError(f"the account or group {e.args[0]} does not exist") from None
+    else:
+        uid, gid = ids
+    if uid == 0:
+        raise ConfigError("`service_user` must not be root")
+    if gid == 0:
+        raise ConfigError("`sandbox_group` must not be root's group: a sandbox runs with this group")
+    data_roots = _config_paths(obj, "data_roots", wildcards=False)
+    rw_roots = _config_paths(obj, "rw_roots")
+    if not data_roots or not rw_roots:
+        raise ConfigError("`data_roots` and `rw_roots` need at least one entry")
+    for root in rw_roots:
+        if not any(under(literal_prefix(root), data) is not None for data in data_roots):
+            raise ConfigError(f"`rw_roots` entry {root} is not inside a data root")
+    exec_roots = _config_paths(obj, "exec_roots", default=("/usr/bin", "/bin", "/usr/local/bin"))
+    ro_roots = _config_paths(obj, "ro_roots")
+    deny_roots = _config_paths(obj, "deny_roots")
+    hide = _config_paths(obj, "hide", wildcards=False)
+    for path in hide:
+        if path in NEVER_HIDE:
+            raise ConfigError(f"`hide` cannot contain {path}: the sandbox needs it")
+    limits = dict(DEFAULT_MAX)
+    given = obj.get("max", {})
+    if not isinstance(given, dict) or set(given) - set(LIMIT_KEYS):
+        raise ConfigError(f"`max` must be an object with some of: {', '.join(LIMIT_KEYS)}")
+    for key, value in given.items():
+        if isinstance(value, bool) or not isinstance(value, int) or value < MIN_LIMITS[key]:
+            raise ConfigError(f"`max.{key}` must be a whole number of at least {MIN_LIMITS[key]}")
+        limits[key] = value
+    max_units = obj.get("max_units", 96)
+    if isinstance(max_units, bool) or not isinstance(max_units, int) or not 1 <= max_units <= 1000:
+        raise ConfigError("`max_units` must be a whole number from 1 to 1000")
+    slice_name = obj.get("slice", "lakehouse-sandbox.slice")
+    if not isinstance(slice_name, str) or not re.match(r"^[a-z0-9][a-z0-9-]*\.slice$", slice_name):
+        raise ConfigError("`slice` must be a systemd slice name such as lakehouse-sandbox.slice")
+    digest = hashlib.sha256(json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:16]
+    return Config(user, group, uid, gid, data_roots, rw_roots, exec_roots, ro_roots, deny_roots, hide, limits, max_units, slice_name, digest)
+
+
+def load_config(path: str = DEFAULT_CONFIG, *, check_owner: bool = True, ids: tuple[int, int] | None = None) -> Config:
+    """Read the config file. With `check_owner` (always, when serving) it must be owned by root and not writable by group or others: this file is what
+    decides which directories a sandbox may bind, so a file the platform user could edit would hand it the policy."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError as e:
+        raise ConfigError(f"cannot read {path}: {e.strerror}") from None
+    try:
+        info = os.fstat(fd)
+        if check_owner and (info.st_uid != 0 or info.st_mode & 0o022):
+            raise ConfigError(f"{path} must be owned by root and writable by root only")
+        with os.fdopen(fd, "rb", closefd=False) as handle:
+            raw = handle.read(1 << 20)
+    finally:
+        os.close(fd)
+    try:
+        obj = json.loads(raw)
+    except ValueError as e:
+        raise ConfigError(f"{path} is not valid JSON: {e}") from None
+    return parse_config(obj, ids=ids)
+
+
+# --------------------------------------------------------------------------- validation
+
+
+@dataclass(frozen=True)
+class Plan:
+    """A validated `run` request: every field has been checked and normalised, and nothing else of the request survives."""
+    kind: str
+    name: str
+    argv: tuple[str, ...]
+    cwd: str
+    env: tuple[tuple[str, str], ...]
+    rw: tuple[str, ...]
+    ro: tuple[str, ...]
+    network: str
+    limits: dict
+    listen_port: int | None
+    block_cidrs: tuple[str, ...]
+    stdin: bool
+    stderr: str
+
+
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _check_path(value: object, what: str) -> str:
+    """A path the client names: a string, absolute, normalised, only safe characters, and its own realpath (no symlink anywhere)."""
+    if not isinstance(value, str) or not value:
+        raise invalid(f"{what} must be a path.")
+    if not SAFE_PATH_RE.match(value) or os.path.normpath(value) != value:
+        raise invalid(f"{what} must be an absolute, normalized path with only letters, digits and _ . + @ - characters: {value[:120]!r}.")
+    if os.path.realpath(value) != value:
+        raise invalid(f"{what} must not go through a symbolic link: {value}.")
+    return value
+
+
+def _check_exec(argv0: str, cfg: Config) -> None:
+    if not SAFE_PATH_RE.match(argv0) or os.path.normpath(argv0) != argv0:
+        raise invalid(f"The program must be an absolute, normalized path: {argv0[:120]!r}.")
+    if not any(under(argv0, root, strict=True) is not None for root in cfg.exec_roots):
+        raise invalid(f"The program {argv0} is not in a folder the sandbox may run programs from.")
+    real = os.path.realpath(argv0)
+    if not any(under(real, root, strict=True) is not None for root in cfg.exec_roots):
+        raise invalid(f"The program {argv0} is a link to {real}, which is outside the folders the sandbox may run programs from.")
+    if not os.path.isfile(real) or not os.access(real, os.X_OK):
+        raise invalid(f"The program {argv0} does not exist or is not executable.")
+
+
+def _check_rw(path: str, cfg: Config) -> None:
+    if not allowed_by(path, cfg.rw_roots, cfg.deny_roots, strict=True) or not any(under(path, data, strict=True) is not None for data in cfg.data_roots):
+        raise invalid(f"The writable folder {path} is not inside a sandbox folder of this workspace.")
+    try:
+        info = os.lstat(path)
+    except OSError:
+        raise invalid(f"The writable folder {path} does not exist.") from None
+    if not os.path.isdir(path) or os.path.islink(path):
+        raise invalid(f"The writable path {path} must be a folder.")
+    if info.st_uid != cfg.service_uid or info.st_gid != cfg.sandbox_gid:
+        raise invalid(f"The writable folder {path} must belong to {cfg.service_user}:{cfg.sandbox_group}.")
+
+
+def _check_ro(path: str, cfg: Config) -> None:
+    if not allowed_by(path, cfg.ro_roots, cfg.deny_roots):
+        raise invalid(f"The read-only path {path} is not one the sandbox may read.")
+    if not os.path.lexists(path):
+        raise invalid(f"The read-only path {path} does not exist.")
+
+
+def _int_limits(raw: object, cfg: Config) -> dict:
+    if not isinstance(raw, dict):
+        raise invalid("limits must be an object.")
+    missing, extra = [k for k in LIMIT_KEYS if k not in raw], sorted(set(raw) - set(LIMIT_KEYS))
+    if missing or extra:
+        raise invalid(f"limits must have exactly: {', '.join(LIMIT_KEYS)}.")
+    limits = {}
+    for key in LIMIT_KEYS:
+        value = raw[key]
+        if not _is_int(value) or value < MIN_LIMITS[key]:
+            raise invalid(f"limits.{key} must be a whole number of at least {MIN_LIMITS[key]}.")
+        ceiling = cfg.max[key]
+        if key == "runtime_seconds":
+            if ceiling and (value == 0 or value > ceiling):
+                raise invalid(f"limits.runtime_seconds must be between 1 and {ceiling}.")
+        elif value > ceiling:
+            raise invalid(f"limits.{key} is {value}; the most this server allows is {ceiling}.")
+        limits[key] = value
+    return limits
+
+
+def validate_run(req: object, cfg: Config) -> Plan:
+    """Check a `run` request against the rules in the module docstring; raise Reject (code invalid) with a plain sentence for the first problem."""
+    if not isinstance(req, dict):
+        raise invalid("The request must be a JSON object.")
+    if req.get("v") != WIRE_VERSION:
+        raise invalid(f"This helper speaks protocol version {WIRE_VERSION}.")
+    if req.get("op") != "run":
+        raise invalid("This is not a run request.")
+    spec = req.get("spec")
+    if not isinstance(spec, dict):
+        raise invalid("The request has no spec.")
+    unknown = sorted(set(spec) - set(SPEC_KEYS))
+    absent = [k for k in SPEC_KEYS if k not in spec]
+    if unknown:
+        raise invalid(f"The spec has fields this helper does not know: {', '.join(unknown)}.")
+    if absent:
+        raise invalid(f"The spec is missing: {', '.join(absent)}.")
+    kind, network, name = spec["kind"], spec["network"], spec["name"]
+    if kind not in KINDS:
+        raise invalid(f"kind must be one of: {', '.join(KINDS)}.")
+    if network not in NETWORKS:
+        raise invalid(f"network must be one of: {', '.join(NETWORKS)}.")
+    if not isinstance(name, str) or not NAME_RE.match(name):
+        raise invalid("name must be 1 to 40 characters: lowercase letters, digits and hyphens, starting with a letter or digit.")
+
+    argv = spec["argv"]
+    if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
+        raise invalid("argv must be a non-empty list of strings.")
+    if len(argv) > MAX_ARGV or sum(len(a.encode()) + 1 for a in argv) > MAX_ARG_BYTES or any("\0" in a for a in argv):
+        raise invalid(f"argv may have at most {MAX_ARGV} entries and {MAX_ARG_BYTES // 1024} KiB in total, without NUL characters.")
+    _check_exec(argv[0], cfg)
+
+    env = spec["env"]
+    if not isinstance(env, dict) or len(env) > MAX_ENV_VARS:
+        raise invalid(f"env must be an object with at most {MAX_ENV_VARS} variables.")
+    total = 0
+    for key, value in env.items():
+        if not isinstance(key, str) or not ENV_NAME_RE.match(key):
+            raise invalid(f"The variable name {str(key)[:40]!r} is not valid.")
+        if key in FORBIDDEN_ENV_NAMES or key.startswith(FORBIDDEN_ENV_PREFIXES):
+            raise invalid(f"The variable {key} cannot be set for a sandbox.")
+        if not isinstance(value, str) or "\0" in value:
+            raise invalid(f"The value of {key} must be a string without NUL characters.")
+        total += len(key.encode()) + len(value.encode()) + 2
+    if total > MAX_ENV_BYTES:
+        raise invalid(f"env is larger than {MAX_ENV_BYTES // 1024} KiB.")
+
+    rw, ro = spec["rw"], spec["ro"]
+    if not isinstance(rw, list) or not 1 <= len(rw) <= MAX_RW:
+        raise invalid(f"rw must list 1 to {MAX_RW} folders.")
+    if not isinstance(ro, list) or len(ro) > MAX_RO:
+        raise invalid(f"ro may list at most {MAX_RO} paths.")
+    rw_paths = tuple(_check_path(p, "A writable folder") for p in rw)
+    ro_paths = tuple(_check_path(p, "A read-only path") for p in ro)
+    if len(set(rw_paths)) != len(rw_paths) or len(set(ro_paths)) != len(ro_paths) or set(rw_paths) & set(ro_paths):
+        raise invalid("A path is listed twice.")
+    for path in rw_paths:
+        _check_rw(path, cfg)
+    for path in ro_paths:
+        _check_ro(path, cfg)
+
+    cwd = spec["cwd"]
+    if not isinstance(cwd, str) or not SAFE_PATH_RE.match(cwd) or os.path.normpath(cwd) != cwd:
+        raise invalid("cwd must be an absolute, normalized path.")
+    if not any(under(cwd, root) is not None for root in rw_paths + ro_paths):
+        raise invalid("cwd must be inside one of the folders the sandbox may use.")
+
+    limits = _int_limits(spec["limits"], cfg)
+    port = spec["listen_port"]
+    if port is not None:
+        if kind != "app":
+            raise invalid("Only a hosted app may listen on a port.")
+        if not _is_int(port) or not 1024 <= port <= 65535:
+            raise invalid("listen_port must be a whole number from 1024 to 65535.")
+    cidrs = spec["block_cidrs"]
+    if not isinstance(cidrs, list) or len(cidrs) > MAX_CIDRS or not all(isinstance(c, str) for c in cidrs):
+        raise invalid(f"block_cidrs must be a list of at most {MAX_CIDRS} address ranges.")
+    blocked = []
+    for cidr in cidrs:
+        try:
+            blocked.append(str(ipaddress.ip_network(cidr, strict=False)))
+        except ValueError:
+            raise invalid(f"The address range {cidr[:60]!r} is not valid. Use a form like 10.0.0.0/8.") from None
+    if not isinstance(spec["stdin"], bool):
+        raise invalid("stdin must be true or false.")
+    if spec["stderr"] not in STDERR_MODES:
+        raise invalid(f"stderr must be one of: {', '.join(STDERR_MODES)}.")
+    return Plan(kind, name, tuple(argv), cwd, tuple(sorted(env.items())), rw_paths, ro_paths, network, limits, port, tuple(sorted(set(blocked))), spec["stdin"], spec["stderr"])
+
+
+def validate_remove(req: object, cfg: Config) -> str:
+    """The path of a `remove` request, after the rules for a writable folder except ownership: the folder may belong to a sandbox user that no longer exists."""
+    if not isinstance(req, dict) or req.get("v") != WIRE_VERSION or req.get("op") != "remove" or set(req) - {"v", "op", "path"}:
+        raise invalid("A remove request is {v, op, path}.")
+    path = _check_path(req.get("path"), "The path to remove")
+    if not allowed_by(path, cfg.rw_roots, cfg.deny_roots, strict=True) or not any(under(path, data, strict=True) is not None for data in cfg.data_roots):
+        raise invalid(f"The path {path} is not inside a sandbox folder of this workspace.")
+    if not os.path.lexists(path):
+        raise invalid(f"The path {path} does not exist.")
+    if os.path.islink(path):
+        raise invalid(f"The path {path} is a symbolic link.")
+    return path
+
+
+# --------------------------------------------------------------------------- host facts
+
+
+def parse_ip_addr_json(text: str) -> tuple[str, ...]:
+    """The addresses of `ip -j addr`: every `local` of every interface, sorted, without duplicates. Raises ValueError for anything else."""
+    data = json.loads(text)
+    if not isinstance(data, list):
+        raise ValueError("unexpected output")
+    found = set()
+    for iface in data:
+        for info in iface.get("addr_info", []) if isinstance(iface, dict) else []:
+            local = info.get("local") if isinstance(info, dict) else None
+            if isinstance(local, str):
+                found.add(str(ipaddress.ip_address(local.split("%")[0])))
+    return tuple(sorted(found))
+
+
+def parse_resolv_conf(text: str) -> tuple[str, ...]:
+    """The `nameserver` addresses of a resolv.conf, in order, ignoring comments, zone ids and anything that is not an address."""
+    found = []
+    for line in text.splitlines():
+        words = line.split("#", 1)[0].split(";", 1)[0].split()
+        if len(words) >= 2 and words[0] == "nameserver":
+            try:
+                address = str(ipaddress.ip_address(words[1].split("%")[0]))
+            except ValueError:
+                continue
+            if address not in found:
+                found.append(address)
+    return tuple(found)
+
+
+def find_tool(name: str) -> str | None:
+    """The absolute path of a system command, looked up on the fixed system PATH only."""
+    return shutil.which(name, path=SYSTEM_PATH)
+
+
+def run_command(argv: list[str], *, timeout: float = 10.0, stdin: bytes | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(argv, input=stdin, capture_output=True, timeout=timeout, env=CLEAN_ENV, check=False)
+
+
+@dataclass(frozen=True)
+class HostInfo:
+    """What the argv builder needs to know about this machine at the moment of the start."""
+    addresses: tuple[str, ...]  # the platform's own interface addresses (empty when unknown)
+    resolvers: tuple[str, ...]  # nameservers from /etc/resolv.conf
+    hide: tuple[str, ...]  # hidden roots that exist on this host
+    bind_unit: str | None  # this helper's own service instance, so a dead helper takes its sandboxes with it
+    warnings: tuple[str, ...] = ()
+
+    @staticmethod
+    def discover(cfg: Config) -> "HostInfo":
+        warnings = []
+        addresses: tuple[str, ...] = ()
+        ip = find_tool("ip")
+        try:
+            if not ip:
+                raise ValueError("the `ip` command is not installed")
+            done = run_command([ip, "-j", "addr"], timeout=5)
+            if done.returncode != 0:
+                raise ValueError("`ip -j addr` failed")
+            addresses = parse_ip_addr_json(done.stdout.decode("utf-8", "replace"))
+        except (ValueError, OSError, subprocess.SubprocessError) as e:
+            warnings.append(f"This machine's own addresses could not be read ({e}), so they are not blocked for sandboxes.")
+        try:
+            with open("/etc/resolv.conf", encoding="utf-8", errors="replace") as handle:
+                resolvers = parse_resolv_conf(handle.read(65536))
+        except OSError:
+            resolvers = ()
+        hide = tuple(p for p in dict.fromkeys(BUILTIN_HIDE + cfg.hide) if os.path.isdir(p))
+        return HostInfo(addresses, resolvers, hide, own_unit_name(), tuple(warnings))
+
+
+_OWN_UNIT_RE = re.compile(r"^lakehouse-sandbox@[A-Za-z0-9:_.\\@-]+\.service$")
+
+
+def own_unit_name(cgroup: str | None = None) -> str | None:
+    """The systemd service instance this process runs in, from /proc/self/cgroup (`0::/system.slice/.../lakehouse-sandbox@5-123-1001.service`)."""
+    if cgroup is None:
+        try:
+            with open("/proc/self/cgroup", encoding="utf-8") as handle:
+                cgroup = handle.read(4096)
+        except OSError:
+            return None
+    for line in cgroup.splitlines():
+        last = line.rsplit("/", 1)[-1]
+        if _OWN_UNIT_RE.match(last):
+            return last
+    return None
+
+
+# --------------------------------------------------------------------------- the unit
+
+
+def new_names(name: str, token: str | None = None) -> tuple[str, str]:
+    """(unit name without suffix, dynamic user name). The user is `lbx-<name up to 14 characters>-<8 hex>`, at most 27 characters, a valid account name."""
+    token = token or secrets.token_hex(4)
+    return f"lakehouse-sbx-{name}-{token}", f"lbx-{name[:14].rstrip('-')}-{token}"
+
+
+def deny_list(plan: Plan, host: HostInfo) -> tuple[list[str], list[str]]:
+    """(IPAddressDeny entries, IPAddressAllow entries) for a run with egress: fixed ranges, this machine's addresses, the admin's ranges; and the resolvers
+    that those entries would cut off. A hosted app keeps loopback (it serves on it and calls the API there), so loopback is left out of its list."""
+    deny = [n for n in ALWAYS_DENY if not (plan.kind == "app" and n in LOOPBACK_DENY)]
+    for address in host.addresses:
+        ip = ipaddress.ip_address(address)
+        if plan.kind == "app" and ip.is_loopback:
+            continue
+        if not any(ip in ipaddress.ip_network(n) for n in deny):
+            deny.append(f"{address}/{ip.max_prefixlen}")
+    deny.extend(c for c in plan.block_cidrs if c not in deny)
+    networks = [ipaddress.ip_network(n) for n in deny]
+    allow = []
+    for resolver in host.resolvers:
+        ip = ipaddress.ip_address(resolver)
+        if any(ip in net for net in networks if net.version == ip.version):
+            allow.append(f"{resolver}/{ip.max_prefixlen}")
+    return deny, allow
+
+
+def network_properties(plan: Plan, host: HostInfo) -> list[str]:
+    props = []
+    if plan.network == "none" and plan.kind == "kernel":
+        # An empty network namespace and no inet sockets at all: a kernel keeps its API bridge on a unix socket in its own workspace.
+        return ["PrivateNetwork=yes", "RestrictAddressFamilies=AF_UNIX"]
+    if plan.network == "none" and plan.kind == "pip":
+        # pip reaches the package proxy through a relay that listens on 127.0.0.1 INSIDE the unit and forwards to a unix socket the platform serves
+        # (app/sandbox/packages/pip_runner.py). So inet sockets are allowed, but the private namespace holds only its own loopback: nothing leaves the unit.
+        return ["PrivateNetwork=yes", "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX"]
+    props.append("RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX")
+    if plan.network == "none":  # an app with no network: loopback only
+        props += ["IPAddressDeny=any", "IPAddressAllow=127.0.0.0/8 ::1"]
+    else:
+        deny, allow = deny_list(plan, host)
+        props.append("IPAddressDeny=" + " ".join(deny))
+        if allow:
+            props.append("IPAddressAllow=" + " ".join(allow))
+    props.append("SocketBindDeny=any")
+    if plan.kind == "app" and plan.listen_port is not None:
+        props.append(f"SocketBindAllow=tcp:{plan.listen_port}")
+    return props
+
+
+def server_filter_applies(plan: Plan) -> bool:
+    """Whether the unit gets the seccomp filter that denies bind, listen and accept. A kernel (notebooks and job Python) and pip with network access get it. A hosted
+    app does not: it must bind its one port (SocketBindAllow where systemd can enforce it, the nftables input rule otherwise). pip with no network does not either:
+    its relay listens on 127.0.0.1 inside the unit's own empty network namespace, which nothing outside the unit can reach, so a listener there exposes nothing.
+    An unknown kind raises, so a new kind cannot be added without deciding this."""
+    if plan.kind not in KINDS:
+        raise ValueError(f"unknown unit kind {plan.kind!r}")
+    if plan.kind == "app":
+        return False
+    return not (plan.kind == "pip" and plan.network == "none")
+
+
+def filesystem_properties(plan: Plan, cfg: Config, host: HostInfo) -> list[str]:
+    bound = plan.rw + plan.ro
+    home = "tmpfs" if any(under(p, root) is not None for p in bound for root in HOME_ROOTS) else "yes"
+    props = [f"ProtectHome={home}", "ProtectSystem=strict", "PrivateTmp=yes", "PrivateDevices=yes", "PrivateMounts=yes"]
+    if host.hide:
+        props.append("TemporaryFileSystem=" + " ".join(f"{p}:ro" for p in host.hide))
+    binds = list(plan.rw)
+    if binds:
+        props.append("BindPaths=" + " ".join(binds))
+    ro_binds = list(plan.ro)
+    ro_binds.append("-/run/systemd/userdb")
+    if plan.network == "egress":
+        ro_binds.append("-/run/systemd/resolve")
+    props.append("BindReadOnlyPaths=" + " ".join(ro_binds))
+    # Defence in depth for deny roots that exist outside the hidden roots. A deny root that is the parent of something bound cannot be made inaccessible
+    # (the bind would fail), and then the tmpfs over its parent already hides the rest.
+    inaccessible = []
+    for pattern in cfg.deny_roots:
+        for path in sorted(glob.glob(pattern)):
+            if not any(under(b, path) is not None for b in bound) and path not in inaccessible:
+                inaccessible.append(path)
+    if inaccessible:
+        props.append("InaccessiblePaths=" + " ".join("-" + p for p in inaccessible))
+    return props
+
+
+def unit_properties(plan: Plan, cfg: Config, host: HostInfo, user: str) -> list[str]:
+    """Every `--property` of a sandbox unit, in the order they are passed. The values come from this function and the validated plan only."""
+    limits = plan.limits
+    props = [
+        f"User={user}", "DynamicUser=yes", f"Group={cfg.sandbox_group}", "UMask=0007",
+        *filesystem_properties(plan, cfg, host),
+        "ProtectKernelTunables=yes", "ProtectKernelModules=yes", "ProtectKernelLogs=yes", "ProtectControlGroups=yes", "ProtectClock=yes", "ProtectHostname=yes",
+        "ProtectProc=invisible", "ProcSubset=pid",
+        "NoNewPrivileges=yes", "CapabilityBoundingSet=", "AmbientCapabilities=", "RestrictSUIDSGID=yes", "RestrictRealtime=yes", "RestrictNamespaces=yes",
+        "LockPersonality=yes", "KeyringMode=private", "DevicePolicy=closed",
+        f"SystemCallFilter={SYSCALL_ALLOW}", f"SystemCallFilter={SYSCALL_DENY}", *([f"SystemCallFilter={SYSCALL_NO_SERVER}"] if server_filter_applies(plan) else []),
+        "SystemCallErrorNumber=EPERM", "SystemCallArchitectures=native",
+        *network_properties(plan, host),
+        f"MemoryMax={limits['memory_mb']}M", "MemorySwapMax=0", f"TasksMax={limits['tasks']}", f"CPUQuota={limits['cpu_percent']}%",
+        f"LimitNOFILE={limits['open_files']}", f"LimitFSIZE={limits['file_mb']}M", "LimitCORE=0", "OOMPolicy=stop",
+        "TimeoutStopSec=5", "KillMode=control-group", "SendSIGKILL=yes",
+    ]
+    if limits["runtime_seconds"]:
+        props.append(f"RuntimeMaxSec={limits['runtime_seconds']}")
+    if host.bind_unit:
+        props += [f"BindsTo={host.bind_unit}", f"After={host.bind_unit}"]
+    return props
+
+
+def systemd_run_argv(plan: Plan, cfg: Config, host: HostInfo, *, unit: str, user: str, systemd_run: str = "systemd-run") -> list[str]:
+    argv = [systemd_run, "--quiet", "--pipe", "--wait", "--no-ask-password", f"--unit={unit}", f"--slice={cfg.slice}", f"--description=Lakehouse sandbox {plan.kind} {plan.name}"]
+    argv += [f"--property={p}" for p in unit_properties(plan, cfg, host, user)]
+    argv.append(f"--property=WorkingDirectory={plan.cwd}")
+    argv += [f"--setenv={k}={v}" for k, v in plan.env]
+    if LANDLOCK_BIND and plan.kind == "app":
+        argv.append("--property=SystemCallFilter=landlock_create_ruleset landlock_add_rule landlock_restrict_self")
+        argv.extend(["--", "/usr/local/lib/lakehouse-sandbox/bind-port", str(plan.listen_port or 0)])
+    else:
+        argv.append("--")
+    argv += plan.argv
+    return argv
+
+
+# --------------------------------------------------------------------------- capabilities
+
+PROBE_CONNECT = ("import socket,sys\ns=socket.socket();s.settimeout(1.5)\n"
+                 "try:\n s.connect((sys.argv[1],int(sys.argv[2])));print('connected')\nexcept OSError:\n print('blocked')\n")
+PROBE_CGROUP = ("p=open('/proc/self/cgroup').read().strip().split('::')[-1]\nd='/sys/fs/cgroup'+p\n"
+                "try:\n print(*[open(d+'/'+f).read().strip() for f in ('memory.max','pids.max','cpu.max')])\nexcept OSError:\n print('missing')\n")
+# `denied` only when bind fails with a permission error AND socketpair (what asyncio and multiprocessing need) still works; any other failure is a traceback and a nonzero status.
+PROBE_BIND = "import socket\ns=socket.socket()\ntry:\n s.bind(('127.0.0.1',0));print('bound')\nexcept PermissionError:\n socket.socketpair();print('denied')\n"
+
+
+def parse_controllers(text: str) -> set[str]:
+    return set(text.split())
+
+
+def cgroup_limits_available(root: str = "/sys/fs/cgroup") -> bool:
+    """cgroup v2 with memory, pids and cpu offered by the kernel to the root cgroup, which is what system.slice and every slice below it can be given. (The
+    `cgroup.controllers` file of system.slice itself lists only what systemd has enabled so far, and systemd enables a controller when the first unit asks for it.)"""
+    try:
+        with open(os.path.join(root, "cgroup.controllers"), encoding="utf-8") as handle:
+            return {"memory", "pids", "cpu"} <= parse_controllers(handle.read(1024))
+    except OSError:
+        return False
+
+
+def _systemd_run_probe(properties: list[str], command: list[str], *, timeout: float = 20.0) -> tuple[int, str]:
+    systemd_run = find_tool("systemd-run")
+    if not systemd_run:
+        return 127, ""
+    unit = f"lakehouse-sbx-probe-{secrets.token_hex(4)}"
+    argv = [systemd_run, "--quiet", "--pipe", "--wait", "--collect", "--no-ask-password", f"--unit={unit}"]
+    argv += [f"--property={p}" for p in properties] + ["--"] + command
+    try:
+        done = run_command(argv, timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return 127, ""
+    return done.returncode, done.stdout.decode("utf-8", "replace").strip()
+
+
+def probe_capabilities(*, runner=_systemd_run_probe) -> tuple[dict, list[str]]:
+    """Functional probes of what this host can enforce. `runner(properties, command) -> (returncode, stdout)` runs one throw-away root unit."""
+    python = sys.executable or "/usr/bin/python3"
+    true = "/usr/bin/true" if os.path.exists("/usr/bin/true") else "/bin/true"
+    warnings: list[str] = []
+    caps = {"namespaces": False, "cgroup_limits": False, "ip_filter": False, "socket_bind_filter": False, "loopback_filter": False, "dynamic_user": False}
+    caps["namespaces"] = runner(["ProtectSystem=strict", "PrivateTmp=yes", "PrivateNetwork=yes", "TemporaryFileSystem=/run:ro", "ProtectProc=invisible", "ProcSubset=pid"], [true])[0] == 0
+    caps["dynamic_user"] = runner(["DynamicUser=yes"], [true])[0] == 0
+    caps["cgroup_limits"] = cgroup_limits_available() and runner(["MemoryMax=64M", "TasksMax=64", "CPUQuota=50%"], [python, "-c", PROBE_CGROUP]) == (0, "67108864 64 50000 100000")
+    listener = socket.socket()
+    try:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(4)
+        port = str(listener.getsockname()[1])
+        control = runner([], [python, "-c", PROBE_CONNECT, "127.0.0.1", port])
+        filtered = runner(["IPAddressDeny=any"], [python, "-c", PROBE_CONNECT, "127.0.0.1", port])
+        caps["ip_filter"] = control == (0, "connected") and filtered == (0, "blocked")
+    finally:
+        listener.close()
+    # The same seccomp properties a kernel unit gets (not SocketBindDeny, which a systemd without BPF_FRAMEWORK ignores), so the answer is what kernels really have.
+    control, denied = runner([], [python, "-c", PROBE_BIND]), runner([f"SystemCallFilter={SYSCALL_NO_SERVER}", "SystemCallErrorNumber=EPERM"], [python, "-c", PROBE_BIND])
+    caps["socket_bind_filter"] = control == (0, "bound") and denied == (0, "denied")
+    nft = find_tool("nft")
+    if nft:
+        try:
+            caps["loopback_filter"] = run_command([nft, "list", "table", "inet", "lakehouse_sandbox"], timeout=5).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            pass
+    for key, why in (("namespaces", "mount and network namespaces do not work here"), ("cgroup_limits", "memory, process and CPU limits are not available (cgroup v2 with the memory, pids and cpu controllers is needed)"),
+                     ("ip_filter", "the kernel does not enforce IP address filters for units"), ("socket_bind_filter", "the kernel does not enforce a system call filter that denies bind and listen"),
+                     ("dynamic_user", "systemd cannot allocate temporary users")):
+        if not caps[key]:
+            warnings.append(f"Not available: {key} ({why}).")
+    if not caps["loopback_filter"]:
+        warnings.append("Optional: the nftables table that limits hosted apps' loopback connections is not loaded.")
+    return caps, warnings
+
+
+def systemd_version() -> str | None:
+    try:
+        first = run_command(["systemctl", "--version"], timeout=5).stdout.decode().splitlines()
+        return first[0].split()[1] if first and len(first[0].split()) > 1 else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def cached_capabilities(cfg: Config, *, cache: str = CAPS_CACHE, now: float | None = None, probe=probe_capabilities) -> dict:
+    now = time.time() if now is None else now
+    try:
+        with open(cache, encoding="utf-8") as handle:
+            saved = json.load(handle)
+        if saved.get("digest") == cfg.digest and 0 <= now - saved["at"] < CAPS_TTL:
+            return saved
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    caps, warnings = probe()
+    result = {"at": now, "digest": cfg.digest, "capabilities": caps, "warnings": warnings, "systemd": systemd_version()}
+    try:
+        tmp = f"{cache}.{os.getpid()}"
+        with open(tmp, "w", encoding="utf-8") as handle:
+            json.dump(result, handle)
+        os.replace(tmp, cache)
+    except OSError:
+        pass
+    return result
+
+
+# --------------------------------------------------------------------------- running a unit
+
+
+def interpret_exit(props: dict, rc: int, *, killed: bool, elapsed: float, had_output: bool, plan: Plan) -> dict:
+    """The `spec.Exit` fields for a finished run. `props` is `systemctl show` of the unit (empty when systemd already forgot it), `rc` systemd-run's status."""
+    result = props.get("Result", "")
+    status = int(props["ExecMainStatus"]) if props.get("ExecMainStatus", "").isdigit() else None
+    code_kind = props.get("ExecMainCode", "")
+    if not props or props.get("LoadState") == "not-found":
+        if rc == 0:
+            return {"code": 0, "signal": None, "result": "success", "message": ""}
+        return {"code": None, "signal": None, "result": "start-failed", "message": "The sandbox could not be started. The administrator can find the reason in the helper's journal."}
+    if result == "success":
+        return {"code": 0, "signal": None, "result": "success", "message": ""}
+    if result == "oom-kill":
+        return {"code": None, "signal": "KILL", "result": "oom-kill", "message": f"Stopped because it used more than {plan.limits['memory_mb']} MB of memory."}
+    if result == "timeout":
+        return {"code": None, "signal": "KILL", "result": "timeout", "message": f"Stopped after the {plan.limits['runtime_seconds']} second time limit."}
+    if result == "resources":
+        return {"code": None, "signal": None, "result": "resources", "message": "Stopped because the machine could not give it the resources it asked for."}
+    if result in ("signal", "core-dump", "watchdog") or code_kind in ("2", "3"):
+        name = None
+        try:
+            name = signal.Signals(status).name[3:] if status else None
+        except ValueError:
+            name = None
+        if killed and name == "KILL":
+            return {"code": None, "signal": name, "result": "killed", "message": "Stopped on request."}
+        return {"code": None, "signal": name, "result": "signal", "message": f"Ended by signal {name}." if name else "Ended by a signal."}
+    if result == "exit-code" and status is not None:
+        if status in START_FAILURES or (200 <= status <= 243):
+            if elapsed < 3.0 and not had_output:
+                return {"code": status, "signal": None, "result": "start-failed", "message": START_FAILURES.get(status, f"systemd could not set up the sandbox (status {status}).")}
+        return {"code": status, "signal": None, "result": "exit-code", "message": f"Exited with status {status}."}
+    return {"code": rc if rc >= 0 else None, "signal": None, "result": "exit-code" if rc else "success", "message": ""}
+
+
+@dataclass
+class PumpResult:
+    returncode: int = 0
+    killed: bool = False
+    client_gone: bool = False
+    out_bytes: int = 0
+    protocol_error: str = ""
+    stderr_tail: bytes = b""
+
+
+def pump(conn: socket.socket, proc: subprocess.Popen, leftover: bytes, signal_unit, *, wants_stderr: bool, tick: float = 0.25, drain_seconds: float = 2.0) -> PumpResult:
+    """Move bytes between the client connection and systemd-run until the process has ended and its output is drained.
+
+    stdout and stderr of the process become frames; frames from the client become stdin data, EOF, or a signal for the unit (`signal_unit(name) -> bool`). Output
+    is dropped (not sent) once the client is gone, and then the unit is killed. Returns when systemd-run has exited and both pipes are at end of stream."""
+    result = PumpResult()
+    reader = FrameReader(leftover, CLIENT_TAGS)
+    sel = selectors.DefaultSelector()
+    open_out = {proc.stdout: T_STDOUT, proc.stderr: T_STDERR}
+    for stream in open_out:
+        sel.register(stream, selectors.EVENT_READ)
+    conn.setblocking(False)
+    sel.register(conn, selectors.EVENT_READ)
+    reading_client = True
+    pending = bytearray()  # stdin bytes not yet written to the process
+    stdin_open = proc.stdin is not None
+    if stdin_open:
+        os.set_blocking(proc.stdin.fileno(), False)
+    eof_requested = False
+    want_signal: str | None = None
+    signal_deadline = 0.0
+    exited_at: float | None = None
+
+    def close_stdin() -> None:
+        nonlocal stdin_open
+        if stdin_open:
+            stdin_open = False
+            pending.clear()
+            try:
+                sel.unregister(proc.stdin)
+            except (KeyError, ValueError):
+                pass
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+
+    def request_signal(name: str) -> None:
+        nonlocal want_signal, signal_deadline
+        want_signal = name if name == "SIGKILL" or want_signal is None else want_signal
+        signal_deadline = time.monotonic() + 10.0
+        if name == "SIGKILL":
+            result.killed = True
+
+    def stop_reading_client() -> None:
+        nonlocal reading_client
+        if reading_client:
+            reading_client = False
+            try:
+                sel.unregister(conn)
+            except (KeyError, ValueError):
+                pass
+
+    def send(tag: int, data: bytes) -> None:
+        if result.client_gone:
+            return
+        try:
+            conn.setblocking(True)
+            conn.sendall(encode_frame(tag, data))
+            conn.setblocking(False)
+        except OSError:
+            result.client_gone = True
+            stop_reading_client()
+            request_signal("SIGKILL")
+
+    def take_frames() -> None:
+        nonlocal eof_requested
+        try:
+            while (frame := reader.next()) is not None:
+                tag, payload = frame
+                if tag == C_STDIN and stdin_open:
+                    pending.extend(payload)
+                elif tag == C_STDIN_EOF:
+                    eof_requested = True
+                elif tag == C_KILL:
+                    request_signal("SIGKILL")
+                elif tag == C_TERMINATE:
+                    request_signal("SIGTERM")
+        except FrameError as e:
+            result.protocol_error = str(e)
+            stop_reading_client()
+            request_signal("SIGKILL")
+        if len(pending) > 1 << 20:  # backpressure: stop reading the client until the process has taken what it was given
+            stop_reading_client()
+
+    take_frames()  # frames that arrived in the same read as the request line
+    while True:
+        if stdin_open:
+            wanted = selectors.EVENT_WRITE if pending else 0
+            try:
+                sel.unregister(proc.stdin)
+            except (KeyError, ValueError):
+                pass
+            if wanted:
+                sel.register(proc.stdin, wanted)
+        for key, _events in sel.select(timeout=tick):
+            obj = key.fileobj
+            if obj is conn:
+                try:
+                    data = conn.recv(MAX_FRAME)
+                except (BlockingIOError, InterruptedError):
+                    continue
+                except OSError:
+                    data = b""
+                if not data:
+                    if reader.pending():
+                        result.protocol_error = "The connection ended in the middle of a frame."
+                    result.client_gone = True
+                    stop_reading_client()
+                    request_signal("SIGKILL")
+                    continue
+                reader.feed(data)
+                take_frames()
+            elif obj is proc.stdin:
+                try:
+                    written = os.write(proc.stdin.fileno(), bytes(pending[:MAX_FRAME]))
+                    del pending[:written]
+                except (BlockingIOError, InterruptedError):
+                    pass
+                except OSError:  # the process closed its stdin
+                    close_stdin()
+            else:
+                try:
+                    data = os.read(obj.fileno(), MAX_FRAME)
+                except (BlockingIOError, InterruptedError):
+                    continue
+                except OSError:
+                    data = b""
+                if not data:
+                    sel.unregister(obj)
+                    del open_out[obj]
+                    continue
+                tag = open_out[obj]
+                if tag == T_STDOUT:
+                    result.out_bytes += len(data)
+                    send(T_STDOUT, data)
+                else:
+                    result.stderr_tail = (result.stderr_tail + data)[-2000:]
+                    if wants_stderr:
+                        result.out_bytes += len(data)
+                        send(T_STDERR, data)
+        if not reading_client and not result.client_gone and len(pending) <= 1 << 18 and not result.protocol_error:
+            reading_client = True
+            sel.register(conn, selectors.EVENT_READ)
+        if stdin_open and eof_requested and not pending:
+            close_stdin()
+        if want_signal and proc.poll() is None:
+            if signal_unit(want_signal):
+                want_signal = None
+            elif time.monotonic() > signal_deadline:
+                proc.kill()  # the unit never appeared: there is nothing left to signal
+                want_signal = None
+        rc = proc.poll()
+        if rc is not None:
+            exited_at = exited_at or time.monotonic()
+            if not open_out or time.monotonic() - exited_at > drain_seconds:
+                result.returncode = rc
+                break
+    close_stdin()
+    sel.close()
+    for stream in (proc.stdout, proc.stderr):
+        try:
+            stream.close()
+        except OSError:
+            pass
+    return result
+
+
+def systemctl_show(unit: str) -> dict:
+    try:
+        done = run_command(["systemctl", "show", f"{unit}.service", "-p", "Result,ExecMainCode,ExecMainStatus,LoadState,MemoryPeak"], timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    props = {}
+    for line in done.stdout.decode("utf-8", "replace").splitlines():
+        key, _, value = line.partition("=")
+        props[key] = value
+    return props
+
+
+def signal_unit(unit: str, name: str) -> bool:
+    """`systemctl kill` of everything in the unit; False when systemd has no such unit (yet)."""
+    try:
+        return run_command(["systemctl", "kill", f"--signal={name}", "--kill-whom=all", f"{unit}.service"], timeout=10).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def running_units() -> list[str]:
+    done = run_command(["systemctl", "list-units", "--plain", "--no-legend", "--no-pager", "--state=active,activating,deactivating,reloading", "lakehouse-sbx-*.service"], timeout=10)
+    if done.returncode != 0:
+        raise Reject("unavailable", "The helper cannot ask systemd which sandboxes are running.")
+    names = []
+    for line in done.stdout.decode("utf-8", "replace").splitlines():
+        words = line.split()
+        if words and words[0].startswith("lakehouse-sbx-") and not words[0].startswith("lakehouse-sbx-probe-"):
+            names.append(words[0])
+    return names
+
+
+# --------------------------------------------------------------------------- protocol
+
+
+def log(event: str, **fields: object) -> None:
+    """One line to stderr (the journal): `event key=value ...`. Environment values never appear here, and neither does process output, except the last 2 KB
+    of stderr of a run that failed to start (systemd's own complaint), which the administrator needs."""
+    parts = [event]
+    for key, value in fields.items():
+        text = value if isinstance(value, str) else json.dumps(value)
+        parts.append(f"{key}={json.dumps(text) if (' ' in text or not text) else text}")
+    print(" ".join(parts), file=sys.stderr, flush=True)
+
+
+def send_json(conn: socket.socket, obj: dict) -> None:
+    conn.sendall((json.dumps(obj, separators=(",", ":")) + "\n").encode())
+
+
+def read_request(conn: socket.socket) -> tuple[object, bytes]:
+    """One JSON line of at most MAX_REQUEST bytes, and whatever followed it in the same reads."""
+    buf = b""
+    while b"\n" not in buf:
+        if len(buf) > MAX_REQUEST:
+            raise invalid(f"The request is larger than {MAX_REQUEST // 1024} KiB.")
+        chunk = conn.recv(MAX_FRAME)
+        if not chunk:
+            raise invalid("The request ended before its newline.")
+        buf += chunk
+    line, _, rest = buf.partition(b"\n")
+    if len(line) > MAX_REQUEST:
+        raise invalid(f"The request is larger than {MAX_REQUEST // 1024} KiB.")
+    try:
+        return json.loads(line), rest
+    except (ValueError, RecursionError):
+        raise invalid("The request is not valid JSON.") from None
+
+
+def peer_uid(conn: socket.socket) -> int:
+    creds = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+    return struct.unpack("3i", creds)[1]
+
+
+def op_ping(cfg: Config, *, cache: str = CAPS_CACHE) -> dict:
+    info = cached_capabilities(cfg, cache=cache)
+    warnings = list(info.get("warnings", []))
+    return {"ok": True, "v": WIRE_VERSION, "helper": VERSION, "systemd": info.get("systemd"), "capabilities": info["capabilities"], "max": {**cfg.max, "max_units": cfg.max_units},
+            "config_digest": cfg.digest, "warnings": warnings}
+
+
+def op_status(cfg: Config) -> dict:
+    units = running_units()
+    return {"ok": True, "v": WIRE_VERSION, "units": units, "count": len(units), "max_units": cfg.max_units}
+
+
+def op_remove(req: object, cfg: Config) -> dict:
+    path = validate_remove(req, cfg)
+    try:
+        done = run_command([*RM_ARGV, path], timeout=120)
+    except subprocess.TimeoutExpired:
+        raise Reject("failed", "Removing the folder took too long.") from None
+    if done.returncode != 0 or os.path.lexists(path):
+        log("remove-failed", path=path, rc=done.returncode)
+        raise Reject("failed", "The folder could not be removed completely.")
+    log("remove", path=path)
+    return {"ok": True}
+
+
+def op_run(conn: socket.socket, req: object, leftover: bytes, cfg: Config) -> None:
+    plan = validate_run(req, cfg)
+    systemd_run = find_tool("systemd-run")
+    if not systemd_run:
+        raise Reject("unavailable", "systemd-run is not installed on this machine.")
+    if len(running_units()) >= cfg.max_units:
+        raise Reject("busy", f"{cfg.max_units} sandboxes are already running, which is the limit on this server.")
+    host = HostInfo.discover(cfg)
+    unit, user = new_names(plan.name)
+    argv = systemd_run_argv(plan, cfg, host, unit=unit, user=user, systemd_run=systemd_run)
+    try:
+        proc = subprocess.Popen(argv, stdin=subprocess.PIPE if plan.stdin else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=CLEAN_ENV,
+                                close_fds=True, start_new_session=True)
+    except OSError as e:
+        log("start-error", error=e.strerror or str(e))
+        raise Reject("unavailable", "systemd-run could not be started.") from None
+    log("run", unit=unit, kind=plan.kind, name=plan.name, network=plan.network, rw=list(plan.rw), ro=len(plan.ro), argv0=plan.argv[0], memory_mb=plan.limits["memory_mb"],
+        tasks=plan.limits["tasks"], warnings=list(host.warnings))
+    send_json(conn, {"ok": True, "unit": f"{unit}.service"})
+    started = time.monotonic()
+    result = pump(conn, proc, leftover, lambda name: signal_unit(unit, name), wants_stderr=plan.stderr == "merge")
+    elapsed = time.monotonic() - started
+    props = systemctl_show(unit)
+    exit_fields = interpret_exit(props, result.returncode, killed=result.killed, elapsed=elapsed, had_output=result.out_bytes > 0, plan=plan)
+    if exit_fields["result"] == "start-failed":
+        log("start-failed", unit=unit, rc=result.returncode, props=json.dumps(props), stderr=result.stderr_tail.decode("utf-8", "replace"))
+    try:
+        run_command(["systemctl", "reset-failed", f"{unit}.service"], timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    log("exit", unit=unit, result=exit_fields["result"], code=exit_fields["code"] if exit_fields["code"] is not None else "", signal=exit_fields["signal"] or "",
+        seconds=round(elapsed, 2), memory_peak=props["MemoryPeak"] if props.get("MemoryPeak", "").isdigit() else "", client_gone=result.client_gone, protocol_error=result.protocol_error)
+    if result.client_gone:
+        run_command(["systemctl", "stop", f"{unit}.service"], timeout=10)
+        return
+    try:
+        conn.setblocking(True)
+        conn.sendall(encode_frame(T_EXIT, json.dumps(exit_fields).encode()))
+    except OSError:
+        pass
+
+
+def handle(conn: socket.socket, config_path: str, *, cache: str = CAPS_CACHE, peer=peer_uid, check_owner: bool = True) -> None:
+    conn.settimeout(15.0)
+    try:
+        req, rest = read_request(conn)
+        try:
+            cfg = load_config(config_path, check_owner=check_owner)
+        except ConfigError as e:
+            log("config-error", error=str(e))
+            raise Reject("unavailable", f"The sandbox helper is installed but its settings are not usable: {e}.") from None
+        uid = peer(conn)
+        if uid not in (0, cfg.service_uid):
+            log("refused", reason="peer", uid=uid)
+            raise Reject("forbidden", "Only the platform's service account may use the sandbox helper.")
+        op = req.get("op") if isinstance(req, dict) else None
+        if not isinstance(req, dict) or req.get("v") != WIRE_VERSION:
+            raise invalid(f"This helper speaks protocol version {WIRE_VERSION}.")
+        if op == "ping":
+            send_json(conn, op_ping(cfg, cache=cache))
+        elif op == "status":
+            send_json(conn, op_status(cfg))
+        elif op == "remove":
+            send_json(conn, op_remove(req, cfg))
+        elif op == "run":
+            op_run(conn, req, rest, cfg)
+        else:
+            raise invalid("Unknown operation.")
+    except Reject as e:
+        log("rejected", code=e.code, reason=e.message)
+        try:
+            send_json(conn, {"ok": False, "code": e.code, "error": e.message})
+        except OSError:
+            pass
+    except Exception as e:  # noqa: BLE001 - whatever it was, the client gets a sentence, the journal gets the detail, and nothing leaks out of this connection
+        log("failed", error=repr(e))
+        try:
+            send_json(conn, {"ok": False, "code": "failed", "error": "The sandbox helper could not finish the request."})
+        except OSError:
+            pass
+    finally:
+        try:
+            conn.close()
+        except OSError:
+            pass
+
+
+def serve(config_path: str) -> int:
+    """Entry point of the socket-activated unit: the accepted connection is fd 0. Standard input and output are then pointed at /dev/null so nothing a child
+    inherits, or this process prints by accident, can reach the client."""
+    conn = socket.socket(fileno=os.dup(0))
+    null = os.open(os.devnull, os.O_RDWR)
+    os.dup2(null, 0)
+    os.dup2(null, 1)
+    os.close(null)
+    signal.signal(signal.SIGPIPE, signal.SIG_IGN)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    handle(conn, config_path)
+    return 0
+
+
+# --------------------------------------------------------------------------- command line
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="lakehouse-sandbox-helper", description=__doc__.split("\n", 1)[0])
+    parser.add_argument("--version", action="version", version=VERSION)
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name in ("serve", "capabilities", "check-config", "argv"):
+        p = sub.add_parser(name)
+        p.add_argument("--config", default=os.environ.get("LAKEHOUSE_SANDBOX_CONFIG", DEFAULT_CONFIG))
+        if name == "argv":
+            p.add_argument("--format", choices=("json", "nul"), default="json")
+            p.add_argument("--token", help="fixed random part of the unit and user names (tests)")
+            p.add_argument("--no-owner-check", action="store_true", help="accept a config file not owned by root (tests, selftest on a machine without the helper)")
+        if name == "check-config":
+            p.add_argument("--no-owner-check", action="store_true")
+    args = parser.parse_args(argv)
+    if args.command == "serve":
+        return serve(args.config)
+    if args.command == "capabilities":
+        caps, warnings = probe_capabilities()
+        print(json.dumps({"capabilities": caps, "warnings": warnings, "systemd": systemd_version()}, indent=2))
+        return 0
+    try:
+        cfg = load_config(args.config, check_owner=not args.no_owner_check)
+    except ConfigError as e:
+        print(f"lakehouse-sandbox-helper: {e}", file=sys.stderr)
+        return 2
+    if args.command == "check-config":
+        print(json.dumps({"ok": True, "service_user": cfg.service_user, "sandbox_group": cfg.sandbox_group, "digest": cfg.digest, "rw_roots": cfg.rw_roots,
+                          "exec_roots": cfg.exec_roots, "ro_roots": cfg.ro_roots, "deny_roots": cfg.deny_roots, "max": cfg.max, "max_units": cfg.max_units}, indent=2))
+        return 0
+    try:
+        plan = validate_run(json.load(sys.stdin), cfg)
+    except (Reject, ValueError) as e:
+        print(f"lakehouse-sandbox-helper: {e.message if isinstance(e, Reject) else e}", file=sys.stderr)
+        return 3
+    unit, user = new_names(plan.name, args.token)
+    host = HostInfo.discover(cfg)
+    run_argv = systemd_run_argv(plan, cfg, host, unit=unit, user=user, systemd_run=find_tool("systemd-run") or "systemd-run")
+    if args.format == "nul":
+        sys.stdout.buffer.write(unit.encode() + b"\0" + b"\0".join(a.encode() for a in run_argv) + b"\0")
+        sys.stdout.buffer.flush()
+    else:
+        print(json.dumps({"unit": f"{unit}.service", "user": user, "argv": run_argv}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

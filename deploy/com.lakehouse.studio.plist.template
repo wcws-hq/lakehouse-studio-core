@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  launchd agent template for Lakehouse Studio. `lakehouse service install` fills in the placeholders listed below and writes the result to
+  ~/Library/LaunchAgents/@LABEL@.plist. Placeholders: @LABEL@, @REPO_DIR@ (this checkout), @HOME_DIR@, @DATA_HOME@ (LAKEHOUSE_HOME), @LOG_DIR@.
+  Settings go in ~/.config/lakehouse-studio/env (KEY=VALUE lines, read by scripts/start-prod.sh), not in this file.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>@LABEL@</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>@REPO_DIR@/scripts/start-prod.sh</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>@REPO_DIR@</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key>
+    <string>@HOME_DIR@</string>
+    <key>LAKEHOUSE_HOME</key>
+    <string>@DATA_HOME@</string>
+    <key>PATH</key>
+    <string>@HOME_DIR@/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+  <key>ExitTimeOut</key>
+  <integer>30</integer>
+  <key>Umask</key>
+  <integer>63</integer>
+  <key>StandardOutPath</key>
+  <string>@LOG_DIR@/lakehouse-studio.log</string>
+  <key>StandardErrorPath</key>
+  <string>@LOG_DIR@/lakehouse-studio.err.log</string>
+</dict>
+</plist>

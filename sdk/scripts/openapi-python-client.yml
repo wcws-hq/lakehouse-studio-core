@@ -1,0 +1,4 @@
+# Settings for sdk/scripts/generate.sh (openapi-python-client).
+project_name_override: lakehouse-api
+package_name_override: lakehouse_api
+post_hooks: []

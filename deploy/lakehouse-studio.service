@@ -1,0 +1,25 @@
+# systemd USER unit template for Lakehouse Studio. `lakehouse service install` fills in the placeholders listed below and writes the result to
+# ~/.config/systemd/user/lakehouse-studio.service. Placeholders: @REPO_DIR@ (this checkout), @HOME_DIR@ (your home), @DATA_HOME@ (LAKEHOUSE_HOME).
+# To keep it running after you log out: sudo loginctl enable-linger <user>. A system-wide unit is described in docs/deploy.md.
+# Settings go in ~/.config/lakehouse-studio/env (KEY=VALUE lines, read by scripts/start-prod.sh), not in this file.
+[Unit]
+Description=Lakehouse Studio
+Documentation=file://@REPO_DIR@/docs/deploy.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=@REPO_DIR@
+Environment=LAKEHOUSE_HOME=@DATA_HOME@
+Environment=PATH=@HOME_DIR@/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=@REPO_DIR@/scripts/start-prod.sh
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+KillMode=control-group
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

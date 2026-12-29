@@ -1,0 +1,8 @@
+# The one place the owner, year and license identifier of this code base are set.
+# Read by scripts/add_headers.py (source headers), backend/app/licensing.py (About, GET /api/about) and
+# backend/scripts/check_licensing.py (which also checks that frontend/src/lib/brand.ts agrees).
+# Format: key=value, one per line. See docs/licensing.md before changing the license.
+owner=Sohaib Khan
+year=2026
+license_id=Apache-2.0
+license_name=Apache License 2.0

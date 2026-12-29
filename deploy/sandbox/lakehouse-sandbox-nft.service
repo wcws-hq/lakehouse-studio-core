@@ -1,0 +1,17 @@
+# Loads the optional nftables table that limits which ports a hosted app may reach and which connections may arrive (see lakehouse-sandbox.nft). install-sandbox.sh
+# writes this to /etc/systemd/system/ only when the `nft` command exists and the --nft option is not `no`. It follows the anchor: when the slice's cgroup is
+# recreated the rules are loaded again.
+[Unit]
+Description=Lakehouse Studio sandbox network rules
+Requires=lakehouse-sandbox-anchor.service
+After=lakehouse-sandbox-anchor.service
+PartOf=lakehouse-sandbox-anchor.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /usr/local/lib/lakehouse-sandbox/lakehouse-sandbox.nft
+ExecStop=-/usr/sbin/nft delete table inet lakehouse_sandbox
+
+[Install]
+WantedBy=multi-user.target

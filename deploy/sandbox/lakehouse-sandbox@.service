@@ -1,0 +1,26 @@
+# One connection to lakehouse-sandbox.socket. Runs as root because starting a transient system unit with DynamicUser and mount namespaces needs it; what it
+# may do is fixed in /usr/local/lib/lakehouse-sandbox/lakehouse-sandbox-helper and /etc/lakehouse/sandbox.json (root-owned). The connection is its standard
+# input and output; the helper moves both to /dev/null after taking the socket, and logs to the journal (journalctl -t lakehouse-sandbox).
+[Unit]
+Description=Lakehouse Studio sandbox helper (%i)
+Documentation=file:///usr/local/lib/lakehouse-sandbox/lakehouse-sandbox-helper
+
+[Service]
+Type=simple
+ExecStart=/usr/local/lib/lakehouse-sandbox/lakehouse-sandbox-helper serve
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+SyslogIdentifier=lakehouse-sandbox
+KillMode=control-group
+TimeoutStopSec=15
+MemoryMax=256M
+TasksMax=64
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectKernelModules=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+UMask=0077

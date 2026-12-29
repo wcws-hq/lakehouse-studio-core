@@ -1,0 +1,52 @@
+/*
+ * Copyright (c) 2026 Sohaib Khan. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+
+/*
+ * Chart tokens. The chart engine reads these (and the app tokens in globals.css) at runtime and builds its ECharts
+ * theme from them, so changing a value here or in globals.css restyles every chart. Never hardcode colors in chart code.
+ *
+ *   --chart-1 .. --chart-10   default categorical series palette, one set per theme
+ *   [data-chart-surface]      forces a light or dark surface for a subtree (dashboard themes "Light" and "Dark");
+ *                             the surface tokens themselves come from the matching theme block in app/globals.css
+ *
+ * The oled and dark sets are tuned for black: saturated, similar luminance (about L 0.30 to 0.55) so no series sinks into the
+ * background or glares, and consecutive hues far apart so two series never read as the same color. The light set uses the
+ * 600 weight of the same hues so every mark keeps at least 3:1 on white (WCAG 1.4.11).
+ */
+:root,
+html[data-theme="oled"],
+html[data-theme="dark"],
+[data-chart-surface="dark"] {
+  --chart-1: #4f9dff;
+  --chart-2: #fbbf24;
+  --chart-3: #a78bfa;
+  --chart-4: #34d399;
+  --chart-5: #fb7185;
+  --chart-6: #22d3ee;
+  --chart-7: #fb923c;
+  --chart-8: #f472b6;
+  --chart-9: #a3e635;
+  --chart-10: #818cf8;
+}
+
+html[data-theme="light"],
+[data-chart-surface="light"] {
+  --chart-1: #2563eb;
+  --chart-2: #d97706;
+  --chart-3: #7c3aed;
+  --chart-4: #059669;
+  --chart-5: #e11d48;
+  --chart-6: #0891b2;
+  --chart-7: #ea580c;
+  --chart-8: #db2777;
+  --chart-9: #65a30d;
+  --chart-10: #4f46e5;
+}
+
+[data-chart-surface] {
+  background: var(--bg);
+  color: var(--text);
+}

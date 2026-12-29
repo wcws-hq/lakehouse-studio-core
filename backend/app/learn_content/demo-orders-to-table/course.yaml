@@ -1,0 +1,12 @@
+title: Turn orders into a table
+summary: Your team keeps asking for revenue per region. Summarize completed orders, save the answer as a table in a scratch schema, query it and clean up.
+kind: demo
+category: Data engineer
+level: Beginner
+color: blue
+icon: catalog
+order: 120
+learn:
+  - Join raw_orders to raw_customers and keep only completed orders
+  - Save a result as a table with CREATE TABLE AS in the scratch schema learn
+  - Query your table like any other and drop it when you are done

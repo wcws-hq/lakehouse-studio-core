@@ -1,0 +1,8 @@
+title: Build your first dashboard
+summary: Create a dashboard with SQL datasets, charts, a filter and a text note, then publish it for others to view.
+kind: course
+category: Data analyst
+level: Beginner
+color: purple
+icon: dashboard
+order: 30

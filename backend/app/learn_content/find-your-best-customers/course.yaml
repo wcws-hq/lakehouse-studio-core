@@ -1,0 +1,8 @@
+title: Find your best customers
+summary: A hands-on SQL tutorial. Join orders to customers, rank spend, calculate each customer's share of revenue and sort customers into tiers.
+kind: tutorial
+category: Data analyst
+level: Beginner
+color: pink
+icon: spark
+order: 60

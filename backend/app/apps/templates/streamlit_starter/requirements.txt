@@ -1,0 +1,2 @@
+# Packages come from the Lakehouse Studio backend environment, so there is nothing to install.
+# This app uses: streamlit

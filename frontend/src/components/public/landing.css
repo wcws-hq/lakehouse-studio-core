@@ -1,0 +1,177 @@
+/*
+ * Copyright (c) 2026 Sohaib Khan. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+
+/*
+ * The public Forewarden landing page (app/(public)/forewarden and components/public). Everything here is prefixed fw-.
+ * The page always looks OLED black: .fw-root carries data-chart-surface="dark", which re-declares the OLED tokens of globals.css for the subtree, so a
+ * stored light or soft-dark theme never changes it and the theme script in the root layout stays untouched. Colors come from those tokens only.
+ * Motion uses transform and opacity; the reveal uses transform and blur (never opacity), so text keeps its contrast while it waits for the viewport.
+ */
+
+@layer components {
+.fw-root {
+  --fw-display: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", ui-sans-serif, system-ui, "Helvetica Neue", sans-serif;
+  --fw-spring: cubic-bezier(0.32, 0.72, 0, 1);
+  --fw-max: 1180px;
+  position: relative;
+  isolation: isolate;
+  font-size: 16px;
+  line-height: 1.6;
+  scroll-behavior: smooth;
+  scroll-padding-top: 96px;
+  overscroll-behavior-y: none;
+  -webkit-text-size-adjust: 100%;
+}
+.fw-root h1,
+.fw-root h2,
+.fw-root h3 { font-family: var(--fw-display); text-wrap: balance; }
+.fw-root p { text-wrap: pretty; }
+.fw-root a { text-underline-offset: 3px; }
+.fw-root :focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: 6px; }
+
+.fw-wrap { width: 100%; max-width: var(--fw-max); margin-inline: auto; padding-inline: 20px; }
+@media (min-width: 768px) { .fw-wrap { padding-inline: 32px; } }
+
+/* Skip link: visible only while it holds focus. */
+.fw-skip { position: absolute; left: 12px; top: -64px; z-index: 60; padding: 10px 16px; border-radius: 999px; background: var(--raised); color: var(--text); border: 1px solid var(--line-strong); font-size: 14px; }
+.fw-skip:focus { top: 12px; }
+
+/* ---------- navigation ---------- */
+.fw-nav-shell { position: sticky; top: 0; z-index: 40; height: 0; padding: 12px 12px 0; pointer-events: none; }
+.fw-nav {
+  pointer-events: auto;
+  position: relative;
+  margin-inline: auto;
+  max-width: 1040px;
+  border: 1px solid var(--line);
+  border-radius: 28px;
+  background: color-mix(in srgb, var(--bg) 66%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  backdrop-filter: blur(18px) saturate(1.5);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 18px 40px -24px rgba(0, 0, 0, 0.95);
+  transition: border-color 500ms var(--fw-spring), background-color 500ms var(--fw-spring);
+}
+.fw-nav[data-stuck="true"] { border-color: var(--line-strong); background: color-mix(in srgb, var(--bg) 82%, transparent); }
+.fw-nav-link { position: relative; display: inline-flex; align-items: center; min-height: 40px; padding: 0 14px; border-radius: 999px; font-size: 14px; white-space: nowrap; color: var(--muted); transition: color 300ms var(--fw-spring), background-color 300ms var(--fw-spring); }
+.fw-nav-link:hover { color: var(--text); background: var(--hover); }
+
+.fw-burger { position: relative; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 999px; color: var(--text); }
+.fw-burger:hover { background: var(--hover); }
+.fw-burger span { position: absolute; left: 13px; width: 18px; height: 1.5px; border-radius: 2px; background: currentColor; transition: transform 500ms var(--fw-spring); }
+.fw-burger span:nth-child(1) { transform: translateY(-4px); }
+.fw-burger span:nth-child(2) { transform: translateY(4px); }
+.fw-burger[aria-expanded="true"] span:nth-child(1) { transform: rotate(45deg); }
+.fw-burger[aria-expanded="true"] span:nth-child(2) { transform: rotate(-45deg); }
+
+.fw-menu { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows 600ms var(--fw-spring), visibility 0s linear 600ms; }
+.fw-menu[data-open="true"] { grid-template-rows: 1fr; visibility: visible; transition-delay: 0s; }
+.fw-menu > div { overflow: hidden; min-height: 0; }
+.fw-menu-item { transform: translateY(14px); transition: transform 600ms var(--fw-spring); }
+.fw-menu[data-open="true"] .fw-menu-item { transform: none; }
+.fw-menu[data-open="true"] .fw-menu-item:nth-child(2) { transition-delay: 60ms; }
+.fw-menu[data-open="true"] .fw-menu-item:nth-child(3) { transition-delay: 120ms; }
+.fw-menu[data-open="true"] .fw-menu-item:nth-child(4) { transition-delay: 180ms; }
+.fw-menu[data-open="true"] .fw-menu-item:nth-child(5) { transition-delay: 240ms; }
+
+/* ---------- buttons ---------- */
+.fw-btn { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 12px; min-height: 48px; padding: 6px 6px 6px 22px; border-radius: 999px; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; cursor: pointer; transition: transform 500ms var(--fw-spring), filter 300ms var(--fw-spring), box-shadow 500ms var(--fw-spring), background-color 300ms var(--fw-spring), border-color 300ms var(--fw-spring); }
+.fw-btn:active:not(:disabled) { transform: scale(0.98); }
+.fw-btn-sm { min-height: 40px; padding: 4px 4px 4px 16px; font-size: 14px; gap: 10px; }
+.fw-btn-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 999px; background: rgba(255, 255, 255, 0.18); transition: transform 500ms var(--fw-spring); }
+.fw-btn-sm .fw-btn-icon { width: 32px; height: 32px; }
+.fw-btn:hover:not(:disabled) .fw-btn-icon { transform: translate(2px, -1px) scale(1.06); }
+.fw-btn-quiet { color: var(--text); border: 1px solid var(--line-strong); background: color-mix(in srgb, var(--surface-2) 70%, transparent); padding: 6px 22px; }
+.fw-btn-quiet:hover { background: var(--surface-3); border-color: var(--control-border); }
+.fw-btn:disabled { cursor: not-allowed; }
+
+/* ---------- hero ---------- */
+.fw-hero-glow {
+  position: absolute; inset: 0; z-index: -2; pointer-events: none;
+  background-image:
+    radial-gradient(60% 46% at 74% 8%, color-mix(in srgb, var(--accent) 28%, transparent), transparent 72%),
+    radial-gradient(44% 38% at 12% 0%, color-mix(in srgb, var(--accent-2) 18%, transparent), transparent 70%),
+    radial-gradient(40% 30% at 90% 70%, color-mix(in srgb, var(--accent-3) 10%, transparent), transparent 70%);
+}
+.fw-hero-grid {
+  position: absolute; inset: 0; z-index: -2; pointer-events: none; opacity: 0.55;
+  background-image: linear-gradient(var(--divider) 1px, transparent 1px), linear-gradient(90deg, var(--divider) 1px, transparent 1px);
+  background-size: 56px 56px;
+  -webkit-mask-image: radial-gradient(70% 60% at 62% 12%, #000, transparent 75%);
+  mask-image: radial-gradient(70% 60% at 62% 12%, #000, transparent 75%);
+}
+.fw-card-halo { position: absolute; inset: -14% -8% auto; height: 70%; z-index: -1; pointer-events: none; background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 30%, transparent), transparent); }
+
+/* ---------- reveal on scroll ---------- */
+.fw-reveal { transition: transform 900ms var(--fw-spring), filter 900ms var(--fw-spring); transition-delay: var(--fw-delay, 0ms); }
+.fw-reveal[data-state="hidden"] { transform: translateY(32px); filter: blur(6px); }
+.fw-reveal[data-state="shown"] { transform: none; filter: none; }
+
+/* ---------- tiles ---------- */
+.fw-tile { height: 100%; padding: 24px; border: 1px solid var(--line); border-radius: 24px; background: var(--surface-1); box-shadow: var(--shadow-card); }
+@media (min-width: 768px) { .fw-tile { padding: 28px; } }
+.fw-tile-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-3); color: var(--accent-text); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06); }
+
+/* ---------- mocks ---------- */
+.fw-win { border: 1px solid var(--line-strong); border-radius: 18px; background: var(--surface-1); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 40px 80px -40px rgba(0, 0, 0, 0.95); overflow: hidden; }
+.fw-bezel { padding: 6px; border-radius: 26px; border: 1px solid var(--line); background: color-mix(in srgb, var(--surface-2) 60%, transparent); }
+.fw-code { font-family: var(--font-mono); font-size: 12px; line-height: 20px; }
+.fw-k { color: var(--accent-text); }
+.fw-s { color: var(--accent-4); }
+.fw-f { color: var(--accent-2); }
+.fw-c { color: var(--faint); }
+.fw-skel { display: block; height: 8px; border-radius: 999px; background-color: var(--surface-4); background-image: linear-gradient(100deg, transparent 30%, color-mix(in srgb, var(--text) 9%, transparent) 50%, transparent 70%); background-size: 240% 100%; animation: ls-shimmer 2.4s linear infinite; }
+.fw-float { animation: fw-float 7s var(--fw-spring) infinite alternate; }
+.fw-caret { display: inline-block; width: 7px; height: 14px; margin-left: 2px; vertical-align: -2px; background: var(--accent-text); animation: fw-blink 1.1s steps(1) infinite; }
+.fw-dot-live { animation: ls-pulse 2.4s ease-in-out infinite; }
+@keyframes fw-float { from { transform: translateY(0); } to { transform: translateY(-8px); } }
+@keyframes fw-blink { 50% { opacity: 0; } }
+.fw-edge { stroke-dasharray: 5 6; animation: fw-flow 2.4s linear infinite; }
+@keyframes fw-flow { to { stroke-dashoffset: -22; } }
+
+/* ---------- accordion ---------- */
+.fw-faq summary { list-style: none; cursor: pointer; }
+.fw-faq summary::-webkit-details-marker { display: none; }
+.fw-faq .fw-plus { transition: transform 500ms var(--fw-spring); }
+.fw-faq details[open] .fw-plus { transform: rotate(45deg); }
+.fw-faq .fw-answer { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 500ms var(--fw-spring); }
+.fw-faq details[open] .fw-answer { grid-template-rows: 1fr; }
+.fw-faq .fw-answer > div { overflow: hidden; min-height: 0; }
+
+/* ---------- form ---------- */
+.fw-label { display: block; margin-bottom: 8px; font-size: 14px; font-weight: 500; color: var(--text); }
+.fw-hint { margin-top: 6px; font-size: 13px; line-height: 1.45; color: var(--muted); }
+.fw-field-error { margin-top: 6px; font-size: 13px; line-height: 1.45; color: var(--err); }
+.fw-input {
+  display: block; width: 100%; min-height: 48px; padding: 11px 14px; border-radius: 14px; font-size: 16px; line-height: 1.4; color: var(--text);
+  background: var(--surface-1); border: 1px solid var(--control-border);
+  transition: border-color 300ms var(--fw-spring), box-shadow 300ms var(--fw-spring), background-color 300ms var(--fw-spring);
+}
+.fw-input:hover { background: var(--surface-2); }
+.fw-input:focus-visible { outline: none; border-color: var(--focus); box-shadow: 0 0 0 4px var(--ring); background: var(--surface-2); }
+.fw-input[aria-invalid="true"] { border-color: var(--err); }
+.fw-input[aria-invalid="true"]:focus-visible { box-shadow: 0 0 0 4px var(--ring-err); }
+.fw-input:disabled { opacity: 0.6; cursor: not-allowed; }
+select.fw-input { appearance: none; padding-right: 40px; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position: calc(100% - 20px) 54%, calc(100% - 14px) 54%; background-size: 6px 6px, 6px 6px; background-repeat: no-repeat; }
+textarea.fw-input { min-height: 112px; resize: vertical; }
+.fw-check { width: 22px; height: 22px; margin-top: 1px; flex: none; cursor: pointer; }
+/* The honeypot is off screen, never display:none, because some bots skip fields they can tell are hidden. */
+.fw-hp { position: absolute; left: -10000px; top: auto; width: 1px; height: 1px; overflow: hidden; }
+
+/* ---------- cursor light ---------- */
+.fw-cursor { position: fixed; inset: 0; z-index: 1; pointer-events: none; opacity: 0; transition: opacity 600ms var(--fw-spring);
+  background: radial-gradient(420px circle at var(--fw-x, 50%) var(--fw-y, 30%), color-mix(in srgb, var(--accent) 11%, transparent), transparent 70%); }
+.fw-cursor[data-on="true"] { opacity: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  .fw-root { scroll-behavior: auto; }
+  .fw-reveal, .fw-reveal[data-state] { transition: none; transform: none; filter: none; }
+  .fw-float, .fw-caret, .fw-dot-live, .fw-skel, .fw-edge { animation: none; }
+  .fw-menu, .fw-menu-item, .fw-burger span, .fw-faq .fw-answer, .fw-faq .fw-plus, .fw-btn, .fw-btn-icon { transition: none; }
+  .fw-cursor { display: none; }
+}
+@media (hover: none) { .fw-cursor { display: none; } }
+@media print { .fw-nav-shell, .fw-cursor { display: none; } }
+}

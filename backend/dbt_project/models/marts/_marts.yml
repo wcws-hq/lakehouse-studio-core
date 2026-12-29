@@ -1,0 +1,36 @@
+version: 2
+
+models:
+  - name: customer_orders
+    description: '{{ doc("customer_orders") }}'
+    columns:
+      - name: customer_id
+        description: Primary key, one row per customer.
+        tests: [unique, not_null]
+      - name: customer_name
+        description: Customer display name.
+      - name: region
+        description: Sales region.
+      - name: completed_orders
+        description: Number of completed orders.
+        tests:
+          - not_null
+      - name: lifetime_value
+        description: Sum of completed order amounts in dollars.
+      - name: first_order_at
+        description: Time of the first completed order, null for customers without one.
+      - name: last_order_at
+        description: Time of the latest completed order, null for customers without one.
+
+  - name: revenue_by_region
+    description: Completed order revenue and customer counts rolled up per sales region.
+    columns:
+      - name: region
+        description: Sales region.
+        tests: [unique, not_null]
+      - name: customers
+        description: Customers in the region.
+      - name: completed_orders
+        description: Completed orders in the region.
+      - name: revenue
+        description: Completed order revenue in dollars.

@@ -1,0 +1,70 @@
+# secrets
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.der
+id_ed25519*
+id_rsa*
+id_ecdsa*
+.run/
+.claude/
+testuser_pw.txt
+
+# data and databases
+backend/data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.log
+
+# dependencies and build output
+node_modules/
+.venv/
+.next/
+.next-public-site-check/
+next-env.d.ts
+__pycache__/
+*.pyc
+dist/
+build/
+
+# mac
+.DS_Store
+
+# local databases and runtime state
+backend/warehouse.duckdb
+backend/mlflow.db
+backend/derby.log
+backend/qwen2.5:3b/
+*.duckdb
+
+# caches and build info
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+*.tsbuildinfo
+
+# design captures and scraped third-party UI material (not ours to publish)
+reference/
+
+# local dev knowledge-graph tooling
+.understand-anything/
+
+# agent tooling
+.playwright-mcp/
+.code-review-graph/
+
+# Private distribution and operator state do not belong in the public core
+/release/
+/licensing/
+/deploy/provision/
+/legal/
+/tools/make_license.py
+proprietary/
+
+.wrangler/

@@ -1,0 +1,29 @@
+version: 2
+
+sources:
+  - name: raw
+    schema: main
+    description: >
+      Landing tables for the storefront. In this workspace they are loaded
+      from CSV files with `dbt seed`, standing in for an ingestion job.
+    tables:
+      - name: customers
+        identifier: raw_customers
+        description: One row per registered customer, as exported by the storefront.
+        loaded_at_field: signed_up_at
+        freshness:
+          warn_after: {count: 120, period: day}
+          error_after: {count: 400, period: day}
+        columns:
+          - name: customer_id
+            description: Storefront customer key.
+      - name: orders
+        identifier: raw_orders
+        description: One row per order placed in the storefront, including cancelled and pending orders.
+        loaded_at_field: ordered_at
+        freshness:
+          warn_after: {count: 3, period: day}
+          error_after: {count: 30, period: day}
+        columns:
+          - name: order_id
+            description: Storefront order key.

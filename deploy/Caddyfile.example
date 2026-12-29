@@ -1,0 +1,71 @@
+# Behind Cloudflare (orange cloud)? Uncomment the three Cloudflare parts below (the global options block, the header_up line and,
+# optionally, the client certificate check). Without them the file works as it is: Caddy sets X-Forwarded-For to the TCP peer, and the
+# application, which trusts that header only from loopback (LAKEHOUSE_TRUSTED_PROXIES, default 127.0.0.1,::1), uses it as the caller.
+#
+# The global options block has to be the first block of the file. It tells Caddy that Cloudflare's addresses may name the visitor in
+# CF-Connecting-IP. Caddy then verifies the header: {client_ip} is the CF-Connecting-IP value only when the TCP peer is one of the
+# ranges below, otherwise it is the TCP peer. Stock Caddy 2.7 or later is enough. Check https://www.cloudflare.com/ips/ for changes
+# from time to time. Alternative: the third-party module github.com/WeidiDeng/caddy-cloudflare-ip refreshes the ranges by itself
+# (build Caddy with it and write "trusted_proxies cloudflare" instead of the static list).
+#
+# {
+# 	servers {
+# 		trusted_proxies static 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
+# 		client_ip_headers CF-Connecting-IP
+# 	}
+# }
+#
+# Keep the application defaults (LAKEHOUSE_TRUSTED_PROXY_HEADER unset, so X-Forwarded-For from loopback). Do not set
+# LAKEHOUSE_TRUSTED_PROXY_HEADER=CF-Connecting-IP here: Caddy already turns it into X-Forwarded-For (see header_up below).
+#
+# Also restrict the origin. Anyone who learns the server's address can otherwise skip Cloudflare, and then only the TCP peer counts
+# (never a forged header), but your WAF and rate limits are bypassed. Either allow ports 80 and 443 only from Cloudflare's ranges in
+# the firewall (for example ufw: allow from each range in https://www.cloudflare.com/ips-v4 and ips-v6 to any port 80,443 proto tcp,
+# then delete the open 80 and 443 rules; docs/deploy.md has the commands), or use Authenticated Origin Pulls (the tls block below).
+#
+# Caddy reverse proxy for Lakehouse Studio on one host name (Caddy obtains and renews the TLS certificate by itself).
+# Replace studio.example.com. Build the web app for this address first:  NEXT_PUBLIC_API_URL=https://studio.example.com make build
+# and run the platform with:  LAKEHOUSE_ORIGINS=https://studio.example.com  LAKEHOUSE_PUBLIC_URL=https://studio.example.com
+# These two are required: the platform answers only to the host names it is configured with (the hosts of these addresses and LAKEHOUSE_ALLOWED_HOSTS) and
+# refuses any other Host header with 400. Caddy's reverse_proxy passes the public Host on unchanged, which is what the platform expects; do not rewrite it.
+#
+# The browser calls the API directly on the same host: /api/*, /mcp, /__env/* and /oidc/* (the OAuth token endpoint of service principals) go to the launcher (default port 8000), everything else
+# to Next.js (default port 3000). The API streams server-sent events (notifications, dbt and job logs) and bridges WebSockets (hosted
+# apps), so responses are flushed immediately. Caddy upgrades WebSockets by itself.
+studio.example.com {
+	# Optional, Cloudflare Authenticated Origin Pulls: Caddy accepts only connections that present Cloudflare's client certificate.
+	# Download Cloudflare's origin pull CA (https://developers.cloudflare.com/ssl/origin-configuration/authenticated-origin-pull/),
+	# save it as the file below, enable Authenticated Origin Pulls for the zone and set SSL mode to Full (strict) in Cloudflare.
+	# tls {
+	# 	client_auth {
+	# 		mode require_and_verify
+	# 		trust_pool file /etc/caddy/cloudflare-origin-pull-ca.pem
+	# 	}
+	# }
+
+	encode zstd gzip
+
+	@api path /api/* /mcp /mcp/* /__env/* /oidc/*
+	handle @api {
+		reverse_proxy 127.0.0.1:8000 {
+			# Behind Cloudflare: send the verified caller to the application (see the global options block at the top).
+			# header_up X-Forwarded-For {client_ip}
+			flush_interval -1
+			transport http {
+				read_timeout 1h
+			}
+		}
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:3000
+	}
+
+	# Large uploads (volumes, ingestion files) are capped by the application (LAKEHOUSE_MAX_UPLOAD_MB), not here.
+	request_body {
+		max_size 4GB
+	}
+
+	# These two endpoints answer without a session by design (docs/deploy.md, backend/SECURITY.md). Add rate limiting for them with a
+	# Caddy rate-limit plugin or in front of Caddy: /api/webhooks/git/* and /api/sharing/delta/*.
+}

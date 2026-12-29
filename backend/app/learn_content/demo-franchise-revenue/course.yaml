@@ -1,0 +1,12 @@
+title: Franchise revenue at a glance
+summary: You are an analyst who needs to tell the team which franchises and products bring in the most money. Run three queries on the sample warehouse and read the answer from each result.
+kind: demo
+category: Data analyst
+level: Beginner
+color: green
+icon: sql
+order: 110
+learn:
+  - Look at the shape of a table before you query it
+  - Add up revenue per franchise with GROUP BY
+  - Rank products and show each one's share of the total with a window function

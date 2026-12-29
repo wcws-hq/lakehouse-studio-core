@@ -1,0 +1,8 @@
+title: Read the order trends
+summary: A hands-on SQL tutorial on the order data. Measure the status mix, smooth daily revenue with a moving average and compare cancellation rates by region.
+kind: tutorial
+category: Data analyst
+level: Intermediate
+color: blue
+icon: spark
+order: 70

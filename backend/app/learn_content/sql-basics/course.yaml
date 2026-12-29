@@ -1,0 +1,8 @@
+title: SQL basics on the sample warehouse
+summary: Query the Lakehouse Studio sample warehouse from your first SELECT to joins, dates and window functions.
+kind: course
+category: Data analyst
+level: Beginner
+color: green
+icon: sql
+order: 10

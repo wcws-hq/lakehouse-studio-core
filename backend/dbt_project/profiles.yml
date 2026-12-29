@@ -1,0 +1,9 @@
+lakehouse:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: warehouse.duckdb
+      schema: main
+      plugins:
+        - module: app.docintel.sqlfuncs.dbt_plugin

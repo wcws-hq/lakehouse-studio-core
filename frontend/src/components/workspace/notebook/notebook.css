@@ -1,0 +1,32 @@
+/*
+ * Copyright (c) 2026 Sohaib Khan. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+
+/* Rendered markdown cells. Colors come from the app tokens in app/globals.css. */
+.nb-md { line-height: 1.6; color: var(--text); overflow-wrap: anywhere; }
+.nb-md > :first-child { margin-top: 0; }
+.nb-md > :last-child { margin-bottom: 0; }
+.nb-md h1 { font-size: 1.65rem; line-height: 1.25; font-weight: 650; letter-spacing: -0.02em; margin: 0.5em 0 0.35em; }
+.nb-md h2 { font-size: 1.3rem; line-height: 1.3; font-weight: 640; letter-spacing: -0.015em; margin: 0.6em 0 0.3em; padding-bottom: 0.25em; border-bottom: 1px solid var(--divider); }
+.nb-md h3 { font-size: 1.1rem; font-weight: 620; margin: 0.6em 0 0.3em; }
+.nb-md h4, .nb-md h5, .nb-md h6 { font-size: 1rem; font-weight: 600; margin: 0.6em 0 0.3em; }
+.nb-md p { margin: 0.5em 0; }
+.nb-md strong { font-weight: 650; }
+.nb-md ul { list-style: disc; padding-left: 1.4em; margin: 0.5em 0; }
+.nb-md ol { list-style: decimal; padding-left: 1.4em; margin: 0.5em 0; }
+.nb-md li { margin: 0.15em 0; }
+.nb-md li::marker { color: var(--faint); }
+.nb-md a { color: var(--accent-text); text-decoration: underline; text-decoration-color: var(--accent-line); text-underline-offset: 3px; }
+.nb-md a:hover { text-decoration-color: currentColor; }
+.nb-md code { font-family: var(--font-mono); background: var(--surface-4); padding: 0.1em 0.4em; border-radius: 5px; font-size: 0.88em; }
+.nb-md pre { background: var(--surface-1); border: 1px solid var(--divider); padding: 0.75em 1em; border-radius: 8px; overflow: auto; margin: 0.6em 0; }
+.nb-md pre code { background: transparent; padding: 0; font-size: 12px; }
+.nb-md blockquote { border-left: 3px solid var(--accent-line); background: var(--accent-bg); padding: 0.35em 0.9em; border-radius: 0 6px 6px 0; color: var(--muted); margin: 0.6em 0; }
+.nb-md table { border-collapse: separate; border-spacing: 0; margin: 0.6em 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.nb-md th, .nb-md td { border-bottom: 1px solid var(--divider); padding: 0.4em 0.9em; text-align: left; }
+.nb-md tr:last-child td { border-bottom: 0; }
+.nb-md th { background: var(--surface-3); font-weight: 600; }
+.nb-md hr { border: 0; border-top: 1px solid var(--line); margin: 1em 0; }
+.nb-md img { max-width: 100%; }

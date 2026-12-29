@@ -1,0 +1,8 @@
+title: Explore the catalog
+summary: Find tables, read their columns, samples, lineage and quality checks, document them and create your own schema and table.
+kind: course
+category: Data analyst
+level: Beginner
+color: teal
+icon: catalog
+order: 50
