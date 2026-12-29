@@ -2,6 +2,15 @@
 
 Run SQL, notebooks, jobs, dashboards and data pipelines on your own infrastructure. The core requires no vendor account, activation key or license server. Workspace sign-in is separate and is enabled by default with `make start`.
 
+![SQL editor showing a DuckDB query and monthly sales results from synthetic data](images/sql-editor.png)
+
+<details>
+<summary>Explore the built-in courses and interactive demos</summary>
+
+![Learn page with hands-on courses for SQL, dbt, dashboards, jobs and the data catalog](images/learn.png)
+
+</details>
+
 ## Run locally
 
 Install [uv](https://docs.astral.sh/uv/), Node.js (20.9 minimum, supported LTS recommended), pnpm 10 and Make. From this checkout on macOS or Linux:
